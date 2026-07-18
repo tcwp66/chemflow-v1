@@ -5,7 +5,14 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from chem_workflow.modules.visual_reviewer import JsonCommandRdkitStructureRenderer, VisualStructureReviewer, VisualStructureReviewSettings
+from chem_workflow.modules.visual_reviewer import (
+    FileVisualReviewExporter,
+    FileVisualReviewImporter,
+    ImportedFileVisualReviewer,
+    JsonCommandRdkitStructureRenderer,
+    VisualStructureReviewer,
+    VisualStructureReviewSettings,
+)
 from chem_workflow.modules.visual_reviewer.adapters import VisualReviewerResult
 from chem_workflow.orchestration.run_context import RunContext
 from chem_workflow.statuses.common import ModuleStatus
@@ -205,3 +212,38 @@ def test_unconfigured_independent_reviewer_is_an_explicit_nonrelease(tmp_path, d
     assert result.status is ModuleStatus.REVIEW_REQUIRED
     assert row["review_status"] == "REVIEWER_NOT_CONFIGURED"
     assert row["release_to_graph"] is False
+
+
+def test_accepted_file_review_replays_only_visual_checks_before_deterministic_release(tmp_path, default_config) -> None:
+    paths = _write_inputs(tmp_path)
+    first_reviewer = _StaticReviewer(_pass_review())
+    first = _run(tmp_path, default_config, paths, first_reviewer)
+    bundle_path = Path(first.artifact["data"]["reviews"][0]["review_bundle_path"])
+    exported = FileVisualReviewExporter().export(bundle_path=bundle_path, package_root=tmp_path / "exchange")
+    request = json.loads(Path(exported["request_path"]).read_text(encoding="utf-8"))
+    response = {
+        "protocol": "chem_workflow.file_visual_review",
+        "protocol_version": "1.0.0",
+        "request_id": request["request_id"],
+        "bundle_sha256": request["bundle_sha256"],
+        "image_hashes": request["image_hashes"],
+        "reviewer_id": "external-codex-reviewer",
+        "reviewed_at": "2026-07-18T08:00:00+00:00",
+        "review": _pass_review(),
+    }
+    response_path = tmp_path / "response.json"
+    response_path.write_text(json.dumps(response), encoding="utf-8")
+    receipt_path = tmp_path / "receipt.json"
+    FileVisualReviewImporter().import_response(
+        package_dir=Path(exported["package_dir"]),
+        response_path=response_path,
+        receipt_path=receipt_path,
+        registry_path=tmp_path / "registry.json",
+    )
+
+    replay = _run(tmp_path, default_config, paths, ImportedFileVisualReviewer(receipt_path))
+    row = replay.artifact["data"]["reviews"][0]
+    assert replay.status is ModuleStatus.SUCCESS
+    assert row["review_status"] == "VISUAL_REVIEW_PASS"
+    assert row["release_to_graph"] is True
+    assert replay.artifact["data"]["reviewer_backend"]["kind"] == "file_visual_review_receipt"

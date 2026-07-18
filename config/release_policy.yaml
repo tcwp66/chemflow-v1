@@ -1,8 +1,10 @@
 policy_id: chemflow-release-policy-v1
-policy_version: "1.0.0"
+policy_version: "1.1.0"
 immutable_rules:
   ai_may_modify_release_flags: false
   ai_may_generate_smiles: false
+  file_review_may_modify_release_flags: false
+  file_review_may_generate_smiles: false
   graph_must_be_ready_for_csv: true
   unknown_schema_fields_allowed: false
   mock_or_fixture_fallback_allowed: false

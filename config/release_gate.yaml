@@ -58,6 +58,6 @@ release_gate:
       required_keys: [entity_registry]
   reviewer:
     required: true
-    configured: false
-    kind: codex_multimodal
+    configured: true
+    kind: codex_multimodal_file_exchange
   output_directory: runs

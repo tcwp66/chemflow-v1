@@ -108,7 +108,15 @@ class ReleaseReadinessRunner:
         policy = _yaml(self.root / str(config["policy_path"]))
         rules = {item.get("id") for item in policy.get("rules", []) if isinstance(item, dict)}
         immutable = policy.get("immutable_rules", {})
-        complete = REQUIRED_POLICY_RULES <= rules and immutable.get("ai_may_modify_release_flags") is False and immutable.get("ai_may_generate_smiles") is False and immutable.get("graph_must_be_ready_for_csv") is True and immutable.get("mock_or_fixture_fallback_allowed") is False
+        complete = (
+            REQUIRED_POLICY_RULES <= rules
+            and immutable.get("ai_may_modify_release_flags") is False
+            and immutable.get("ai_may_generate_smiles") is False
+            and immutable.get("file_review_may_modify_release_flags") is False
+            and immutable.get("file_review_may_generate_smiles") is False
+            and immutable.get("graph_must_be_ready_for_csv") is True
+            and immutable.get("mock_or_fixture_fallback_allowed") is False
+        )
         return {"path": str(self.root / str(config["policy_path"])), "policy_id": policy.get("policy_id"), "policy_version": policy.get("policy_version"), "rule_ids": sorted(item for item in rules if isinstance(item, str)), "missing_rules": sorted(REQUIRED_POLICY_RULES - rules), "complete": complete}
 
     def _cache_report(self, config: dict[str, Any]) -> dict[str, Any]:

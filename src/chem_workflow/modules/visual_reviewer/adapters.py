@@ -104,14 +104,32 @@ _FORBIDDEN_RESPONSE_KEYS = {
     "release_to_graph",
 }
 
+_FORBIDDEN_RESPONSE_KEY_FRAGMENTS = (
+    "smiles",
+    "candidate",
+    "arbitration",
+    "release",
+)
 
-def _contains_forbidden_key(value: object) -> bool:
+
+def contains_forbidden_review_key(value: object) -> bool:
+    """Reject any attempt to return structure/arbitration/release authority.
+
+    The exact-key list keeps the historic command adapter compatible, while
+    fragments close common bypasses such as ``candidate_id`` and
+    ``release_status``.  ``reviewer_model`` deliberately remains allowed.
+    """
     if isinstance(value, dict):
         for key, nested in value.items():
-            if str(key).casefold() in _FORBIDDEN_RESPONSE_KEYS or _contains_forbidden_key(nested):
+            normalized = str(key).casefold()
+            if (
+                normalized in _FORBIDDEN_RESPONSE_KEYS
+                or any(fragment in normalized for fragment in _FORBIDDEN_RESPONSE_KEY_FRAGMENTS)
+                or contains_forbidden_review_key(nested)
+            ):
                 return True
     elif isinstance(value, list):
-        return any(_contains_forbidden_key(item) for item in value)
+        return any(contains_forbidden_review_key(item) for item in value)
     return False
 
 
@@ -163,7 +181,7 @@ class JsonCommandVisualReviewer:
             payload = None
         if not isinstance(payload, dict):
             return VisualReviewerResult("INVALID", None, "REVIEWER_INVALID_OUTPUT", "Visual reviewer did not return a JSON object.")
-        if _contains_forbidden_key(payload):
+        if contains_forbidden_review_key(payload):
             return VisualReviewerResult("SCOPE_VIOLATION", None, "REVIEWER_SCOPE_VIOLATION", "Visual reviewer attempted to return a structure or release field.")
         if payload.get("status") != "SUCCESS" or not isinstance(payload.get("review"), dict):
             return VisualReviewerResult("INVALID", None, str(payload.get("error_code") or "REVIEWER_INVALID_OUTPUT"), str(payload.get("error_message") or "Visual reviewer must return status=SUCCESS and review object."))

@@ -197,6 +197,47 @@ violation. If no reviewer is configured, the stage deliberately writes
 `REVIEWER_NOT_CONFIGURED` and withholds graph release rather than fabricating a
 pass.
 
+### File-based Codex multimodal handoff
+
+For an independently run Codex multimodal review, first run the visual stage
+without a reviewer command so it renders the evidence and writes its blinded
+bundle. Export exactly that bundle; the export copies the four evidence images
+into a portable package and removes machine-local image paths from the request.
+
+```powershell
+python -m chem_workflow visual-review-export `
+  --review-bundle D:\runs\visual_structure_reviewer\review_bundles\structure-1.json `
+  --package-root D:\review_handoffs
+```
+
+The reviewer fills only `visual_review_response.template.json`: visual check
+booleans, differences, reviewer identity/model, and timestamp. It cannot
+provide SMILES, candidate/arbitration content, or a release decision. Import
+fails closed unless the request ID, blinded-bundle SHA-256, all four image
+hashes, and prompt version match. The import registry rejects a duplicate or
+substituted response.
+
+```powershell
+python -m chem_workflow visual-review-import `
+  --package-dir D:\review_handoffs\vfr_<request-id> `
+  --response D:\review_handoffs\vfr_<request-id>\completed_response.json `
+  --receipt D:\review_handoffs\accepted\structure-1.receipt.json `
+  --registry D:\review_handoffs\accepted\import_registry.json
+
+python -m chem_workflow visual-structure-review `
+  --validated-structures D:\runs\validated_structures.json `
+  --resolved-structures D:\runs\resolved_structures.json `
+  --structure-segments D:\runs\structure_segments.json `
+  --crop-qc D:\runs\crop_qc.json `
+  --rdkit-python D:\ai4s\rdkit-demo-env\python.exe `
+  --file-review-receipt D:\review_handoffs\accepted\structure-1.receipt.json
+```
+
+The receipt only replays a validated observation response into the existing
+visual gate. The Python release rule still calculates `release_to_graph` from
+the visual checks plus RDKit connectivity/stereo status; an imported PASS never
+has direct release authority.
+
 Outputs are `visual_structure_review.json`, `visual_review_queue.json`,
 `review_bundles/`, and `rendered_structures/`. The program—not the reviewer—
 sets `release_to_graph`. It requires `VISUAL_REVIEW_PASS` and

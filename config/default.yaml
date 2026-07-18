@@ -57,6 +57,8 @@ rdkit_validation:
 
 visual_structure_review:
   prompt_version: visual-review-v1-blinded
+  file_review_protocol: chem_workflow.file_visual_review
+  file_review_protocol_version: "1.0.0"
   rdkit_render_timeout_seconds: 60
   reviewer_timeout_seconds: 180
   require_blinded_independent_reviewer: true

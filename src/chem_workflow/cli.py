@@ -22,6 +22,10 @@ from chem_workflow.modules.structure_segmenter import DecimerStructureSegmenter,
 from chem_workflow.modules.topology_parser import OpenChemIEReactionTopologyParser, TopologySettings
 from chem_workflow.modules.validator import JsonCommandRdkitValidationProvider, RdkitChemicalValidator, RdkitValidationSettings
 from chem_workflow.modules.visual_reviewer import (
+    FileReviewProtocolError,
+    FileVisualReviewExporter,
+    FileVisualReviewImporter,
+    ImportedFileVisualReviewer,
     JsonCommandRdkitStructureRenderer,
     JsonCommandVisualReviewer,
     VisualStructureReviewer,
@@ -283,12 +287,29 @@ def build_parser() -> argparse.ArgumentParser:
     visual_review.add_argument("--rdkit-python", type=Path, default=None, help="Pinned Python executable used solely for RDKit 2D rendering")
     visual_review.add_argument("--rdkit-render-command-json", default=None, help="Optional JSON stdin/stdout command for the pinned RDKit render worker")
     visual_review.add_argument("--visual-review-command-json", default=None, help="JSON array for an independent multimodal reviewer; it receives a blinded review bundle only")
+    visual_review.add_argument("--file-review-receipt", type=Path, default=None, help="Accepted file-review receipt from visual-review-import; it is hash-bound to the blinded bundle")
     visual_review.add_argument("--rdkit-timeout", type=int, default=60)
     visual_review.add_argument("--review-timeout", type=int, default=180)
     visual_review.add_argument("--structures", default=None, help="Optional comma-separated structure IDs")
     visual_review.add_argument("--output-root", type=Path, default=project_root() / "runs")
     visual_review.add_argument("--run-id", default=None)
     visual_review.add_argument("--config", type=Path, default=project_root() / "config" / "default.yaml")
+
+    review_export = subparsers.add_parser(
+        "visual-review-export",
+        help="Create a portable, blinded file package for an independent multimodal visual reviewer",
+    )
+    review_export.add_argument("--review-bundle", type=Path, required=True, help="Blinded bundle produced by visual-structure-review")
+    review_export.add_argument("--package-root", type=Path, required=True, help="New package directory is created below this root")
+
+    review_import = subparsers.add_parser(
+        "visual-review-import",
+        help="Validate one observation-only visual-review response and create a hash-bound receipt",
+    )
+    review_import.add_argument("--package-dir", type=Path, required=True, help="Package created by visual-review-export")
+    review_import.add_argument("--response", type=Path, required=True, help="Completed reviewer response JSON")
+    review_import.add_argument("--receipt", type=Path, required=True, help="New accepted receipt JSON destination")
+    review_import.add_argument("--registry", type=Path, required=True, help="Persistent import registry; prevents duplicate/import-substitution")
 
     graph = subparsers.add_parser(
         "reaction-graph",
@@ -818,6 +839,8 @@ def command_visual_structure_review(args: argparse.Namespace) -> int:
     }
     if args.symbol_definitions is not None:
         source_paths["--symbol-definitions"] = args.symbol_definitions.resolve()
+    if args.file_review_receipt is not None:
+        source_paths["--file-review-receipt"] = args.file_review_receipt.resolve()
     for flag, path in source_paths.items():
         if not path.is_file():
             raise SystemExit(f"{flag} does not exist: {path}")
@@ -830,11 +853,19 @@ def command_visual_structure_review(args: argparse.Namespace) -> int:
         render_command = _parse_command_json(args.rdkit_render_command_json, "--rdkit-render-command-json") if args.rdkit_render_command_json else ()
     if not render_command:
         raise SystemExit("A fixed RDKit runtime is required: provide --rdkit-python or --rdkit-render-command-json.")
+    if args.file_review_receipt is not None and args.visual_review_command_json is not None:
+        raise SystemExit("Use either --visual-review-command-json or --file-review-receipt, not both.")
     review_command = _parse_command_json(args.visual_review_command_json, "--visual-review-command-json") if args.visual_review_command_json else ()
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("visual-structure-review-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    reviewer = JsonCommandVisualReviewer(review_command, timeout_seconds=args.review_timeout) if review_command else None
+    reviewer = (
+        ImportedFileVisualReviewer(args.file_review_receipt)
+        if args.file_review_receipt is not None
+        else JsonCommandVisualReviewer(review_command, timeout_seconds=args.review_timeout)
+        if review_command
+        else None
+    )
     module = VisualStructureReviewer(
         VisualStructureReviewSettings(
             validated_structures_path=source_paths["--validated-structures"],
@@ -850,6 +881,46 @@ def command_visual_structure_review(args: argparse.Namespace) -> int:
     result = run_external_stage(context=context, module=module, explicit_inputs=source_paths)
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "outputs": result.artifact["data"]["outputs"], "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
+
+
+def command_visual_review_export(args: argparse.Namespace) -> int:
+    try:
+        result = FileVisualReviewExporter().export(
+            bundle_path=args.review_bundle,
+            package_root=args.package_root,
+        )
+    except FileReviewProtocolError as exc:
+        print(json.dumps({"status": "FAILED", "error_code": exc.code, "error_message": str(exc)}, ensure_ascii=False, indent=2))
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def command_visual_review_import(args: argparse.Namespace) -> int:
+    try:
+        receipt = FileVisualReviewImporter().import_response(
+            package_dir=args.package_dir,
+            response_path=args.response,
+            receipt_path=args.receipt,
+            registry_path=args.registry,
+        )
+    except FileReviewProtocolError as exc:
+        print(json.dumps({"status": "FAILED", "error_code": exc.code, "error_message": str(exc)}, ensure_ascii=False, indent=2))
+        return 1
+    print(
+        json.dumps(
+            {
+                "status": receipt["status"],
+                "request_id": receipt["request_id"],
+                "structure_id": receipt["structure_id"],
+                "receipt": str(args.receipt.resolve()),
+                "response_sha256": receipt["response_sha256"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
 
 
 def command_reaction_graph(args: argparse.Namespace) -> int:
@@ -1024,6 +1095,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return command_rdkit_validate(args)
     if args.command == "visual-structure-review":
         return command_visual_structure_review(args)
+    if args.command == "visual-review-export":
+        return command_visual_review_export(args)
+    if args.command == "visual-review-import":
+        return command_visual_review_import(args)
     if args.command == "reaction-graph":
         return command_reaction_graph(args)
     if args.command == "aho-export":
