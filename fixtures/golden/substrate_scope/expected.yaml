@@ -1,0 +1,10 @@
+fixture_id: substrate_scope
+placeholder: true
+input_evidence: {source_files: [], sha256: [], pages: []}
+expected_structure_boxes: []
+expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_PARTIAL}
+expected_smiles_or_status: []
+expected_stereo_status: []
+expected_conditions: {inheritance_expected: true}
+expected_module_statuses: {reaction_graph: REVIEW_REQUIRED}
+release_decision: HUMAN_REVIEW_REQUIRED

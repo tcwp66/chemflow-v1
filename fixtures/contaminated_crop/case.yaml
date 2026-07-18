@@ -1,0 +1,3 @@
+case_id: contaminated_crop
+enabled: false
+purpose: future crop hard-gate rejection test

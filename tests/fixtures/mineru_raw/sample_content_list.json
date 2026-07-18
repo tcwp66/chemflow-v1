@@ -1,0 +1,49 @@
+[
+  {
+    "page_idx": 0,
+    "type": "text",
+    "bbox": [60, 70, 540, 132],
+    "text": "Introduction text in the native PDF reading order.",
+    "score": 0.99
+  },
+  {
+    "page_idx": 0,
+    "type": "text",
+    "bbox": [60, 150, 540, 230],
+    "text": "A second native text block remains distinct.",
+    "score": 0.98
+  },
+  {
+    "page_idx": 1,
+    "type": "image",
+    "bbox": [70, 100, 530, 480],
+    "img_path": "images/scheme-page-2.png",
+    "score": 0.96
+  },
+  {
+    "page_idx": 1,
+    "type": "image_caption",
+    "bbox": [70, 495, 530, 545],
+    "text": "Scheme 1. Layout fixture with caption following the scheme.",
+    "score": 0.97
+  },
+  {
+    "page_idx": 2,
+    "type": "image",
+    "bbox": [50, 90, 550, 420],
+    "img_path": "images/substrate-scope-page-3.png",
+    "score": 0.95
+  },
+  {
+    "page_idx": 2,
+    "type": "table",
+    "bbox": [50, 450, 550, 690],
+    "table_body": "scope table preserved as MinerU content",
+    "score": 0.94
+  },
+  {
+    "page_idx": 2,
+    "type": "text",
+    "text": "An unlocated raw block is retained rather than discarded."
+  }
+]

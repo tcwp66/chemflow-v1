@@ -1,0 +1,8 @@
+entity_registry:
+  registry_version: doi-entity-registry-1.0.0
+  ligand_registry: knowledge_base/ligand_entity_registry.jsonl
+  catalyst_registry: knowledge_base/catalyst_entity_registry.jsonl
+  doi_bindings: knowledge_base/doi_entity_bindings.jsonl
+  alias_match: exact_casefold
+  require_doi_binding_for_structure_release: true
+  allow_name_only_smiles_release: false

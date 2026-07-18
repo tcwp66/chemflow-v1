@@ -1,0 +1,9 @@
+# Candidate comparison and review boundary.  AI decisions are supplemental and
+# non-releasing; only the fixed RDKit dual-agreement routes can auto-release.
+structure_arbitration:
+  rdkit_timeout_seconds: 60
+  primary_preprocess_order: [RGB, GRAY, DENOISE]
+  render_review_images: true
+  ai_review_used_for_release: false
+  allow_ai_proposed_smiles: false
+  require_human_approval_for_ai_selection: true

@@ -1,0 +1,10 @@
+fixture_id: generic_r_group
+placeholder: true
+input_evidence: {source_files: [], sha256: [], pages: []}
+expected_structure_boxes: []
+expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_PARTIAL}
+expected_smiles_or_status: [{status: NO_DEFINITE_STRUCTURE}]
+expected_stereo_status: [{status: NOT_APPLICABLE}]
+expected_conditions: {}
+expected_module_statuses: {symbol_definitions: DEFINITION_NOT_FOUND}
+release_decision: BLOCKED_FROM_RELEASE

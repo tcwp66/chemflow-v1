@@ -1,0 +1,10 @@
+fixture_id: dual_ocsr_conflict
+placeholder: true
+input_evidence: {source_files: [], sha256: [], pages: []}
+expected_structure_boxes: []
+expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_CONFIRMED}
+expected_smiles_or_status: [{status: RAW_OUTPUT_DIFFERENT}]
+expected_stereo_status: [{status: REVIEW_REQUIRED}]
+expected_conditions: {}
+expected_module_statuses: {ocsr: RAW_OUTPUT_DIFFERENT}
+release_decision: AI_REVIEW_REQUIRED

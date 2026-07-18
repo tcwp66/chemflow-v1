@@ -1,0 +1,61 @@
+release_gate:
+  policy_path: config/release_policy.yaml
+  schema_freeze_path: config/schema_freeze.yaml
+  entity_registry_config: config/entity_registry.yaml
+  minimum_free_disk_gb: 5
+  minimum_memory_gb: 8
+  require_pdf_input: true
+  reject_fixture_input_for_real_test: true
+  runtimes:
+    - id: mineru
+      python: C:/Users/Administrator/Documents/AI4S/.conda/mineru/python.exe
+      executable: C:/Users/Administrator/Documents/AI4S/.conda/mineru/Scripts/mineru.exe
+      packages: [mineru]
+    - id: decimer
+      python: C:/Users/Administrator/Documents/AI4S/e/dec/python.exe
+      packages: [DECIMER, decimer-segmentation]
+    - id: openchemie_molscribe
+      python: C:/Users/Administrator/Documents/AI4S/e/oc/python.exe
+      packages: [openchemie, molscribe]
+    - id: rdkit
+      python: D:/ai4s/rdkit-demo-env/python.exe
+      packages: [rdkit]
+  models:
+    - id: chemner
+      name: ChemNER
+      path: D:/ai4s/数据提取/chem-literature-workflow/models/openchemie/chemner/best.ckpt
+      required: true
+    - id: decimer_segmentation
+      name: DECIMER-Image-Segmentation
+      path: D:/ai4s/数据提取/chem-literature-workflow/var/models/DECIMER-Image-Segmentation/mask_rcnn_molecule.h5
+      required: true
+    - id: molscribe
+      name: MolScribe
+      path: C:/Users/Administrator/Documents/AI4S/chem-literature-workflow/var/models/MolScribe/swin_base_char_aux_1m.pth
+      required: true
+    - id: chemrxnextractor
+      name: ChemRxnExtractor
+      path: C:/Users/Administrator/Documents/AI4S/chem-literature-workflow/var/models/OpenChemIE/ChemRxnExtractor/cre_models_v0.1
+      required: true
+  required_files:
+    - config/mineru_document_parser.yaml
+    - config/openchemie_text.yaml
+    - config/openchemie_topology.yaml
+    - config/decimer_segmentation.yaml
+    - config/ocsr.yaml
+    - config/chemical_lexicons.yaml
+    - config/symbol_definitions.yaml
+    - config/entity_registry.yaml
+    - config/release_policy.yaml
+  controlled_resources:
+    - path: config/chemical_lexicons.yaml
+      required_keys: [metals, ligands, solvents, additives]
+    - path: config/symbol_definitions.yaml
+      required_keys: [symbol_definitions]
+    - path: config/entity_registry.yaml
+      required_keys: [entity_registry]
+  reviewer:
+    required: true
+    configured: false
+    kind: codex_multimodal
+  output_directory: runs

@@ -1,0 +1,10 @@
+fixture_id: clean_single_reaction
+placeholder: true
+input_evidence: {source_files: [], sha256: [], pages: []}
+expected_structure_boxes: []
+expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_CONFIRMED}
+expected_smiles_or_status: []
+expected_stereo_status: []
+expected_conditions: {}
+expected_module_statuses: {crop_qc: CROP_PASS, ocsr: DUAL_CANDIDATES_AVAILABLE}
+release_decision: AUTO_RELEASE

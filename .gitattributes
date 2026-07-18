@@ -1,0 +1,13 @@
+# Keep repository text deterministic across Windows and non-Windows runners.
+* text=auto eol=lf
+
+# Binary evidence and model assets must never undergo line-ending conversion.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ckpt binary
+*.pth binary
+*.pt binary
+*.h5 binary
+*.safetensors binary

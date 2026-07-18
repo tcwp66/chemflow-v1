@@ -1,0 +1,85 @@
+{
+  "document_id": "semantic-fixture-paper",
+  "source_file": "fixture://semantic-paper.pdf",
+  "layout_json_path": "fixture://document_layout.json",
+  "pages": [
+    {
+      "page_number": 1,
+      "text_blocks": [
+        {
+          "block_id": "text-coref",
+          "block_type": "TEXT",
+          "page_number": 1,
+          "bbox": [10, 10, 500, 35],
+          "reading_order_index": 0,
+          "confidence": 0.99,
+          "source_type": "MINERU_CONTENT_LIST",
+          "content": "The corresponding product was obtained from 9a."
+        },
+        {
+          "block_id": "text-standard",
+          "block_type": "TEXT",
+          "page_number": 1,
+          "bbox": [10, 40, 500, 70],
+          "reading_order_index": 1,
+          "confidence": 0.99,
+          "source_type": "MINERU_CONTENT_LIST",
+          "content": "Standard conditions: Cu (3 mol%), (R)-DTBM-GarPhos, tBuOH, tBuONa, H2 (70 atm), 80 \u00b0C, 18 h."
+        },
+        {
+          "block_id": "text-forward",
+          "block_type": "TEXT",
+          "page_number": 1,
+          "bbox": [10, 75, 500, 110],
+          "reading_order_index": 2,
+          "confidence": 0.99,
+          "source_type": "MINERU_CONTENT_LIST",
+          "content": "Compound 2a was hydrogenated to afford 3a under standard conditions (Scheme 1, Table 1, entry 2)."
+        },
+        {
+          "block_id": "text-reverse",
+          "block_type": "TEXT",
+          "page_number": 1,
+          "bbox": [10, 115, 500, 150],
+          "reading_order_index": 3,
+          "confidence": 0.99,
+          "source_type": "MINERU_CONTENT_LIST",
+          "content": "Compound 4a was obtained from 5a using NiBr2.glyme (10 mol%) and ligand L1 in THF at 100 °C for 60 min; 90% yield, 98% ee, and 20:1 dr. Figure 2."
+        },
+        {
+          "block_id": "text-role-unresolved",
+          "block_type": "TEXT",
+          "page_number": 1,
+          "bbox": [10, 155, 500, 180],
+          "reading_order_index": 4,
+          "confidence": 0.99,
+          "source_type": "MINERU_CONTENT_LIST",
+          "content": "Compound 6a was transformed into 7a using an unspecified catalyst."
+        },
+        {
+          "block_id": "text-discussion",
+          "block_type": "TEXT",
+          "page_number": 1,
+          "bbox": [10, 185, 500, 215],
+          "reading_order_index": 5,
+          "confidence": 0.99,
+          "source_type": "MINERU_CONTENT_LIST",
+          "content": "The mechanism was investigated by control experiments and computational analysis."
+        }
+      ],
+      "captions": [],
+      "table_blocks": [
+        {
+          "block_id": "table-ligand",
+          "block_type": "TABLE",
+          "page_number": 1,
+          "bbox": [10, 220, 500, 250],
+          "reading_order_index": 6,
+          "confidence": 0.95,
+          "source_type": "MINERU_CONTENT_LIST",
+          "content": "Table 2. Ligand optimization with L1, L2, and L*."
+        }
+      ]
+    }
+  ]
+}

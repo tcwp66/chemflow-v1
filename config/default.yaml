@@ -1,0 +1,59 @@
+project:
+  name: chem-literature-workflow
+  schema_version: "1.1.0"
+
+pipeline:
+  mode: mock
+  checkpoint_enabled: true
+  continue_after_failure_for_audit: true
+  stages:
+    - document_parser
+    - semantic_parser
+    - topology_parser
+    - multimodal_mapper
+    - structure_segmenter
+    - crop_qc
+    - ocsr
+    - structure_resolver
+    - validator
+    - visual_structure_reviewer
+    - reaction_graph
+    - exporter
+
+logging:
+  level: INFO
+  jsonl_filename: events.jsonl
+
+export:
+  csv_filename: delivery_result.csv
+  provenance_filename: provenance.jsonl
+  encoding: utf-8-sig
+
+aho_export:
+  export_optimization: false
+  export_control_experiment: false
+  allow_reagent_as_additive: false
+  require_reference_header_contract: true
+  csv_encoding: utf-8
+  csv_line_ending: CRLF
+
+mock:
+  reaction_count: 1
+  emit_unresolved_structures: true
+
+rdkit_validation:
+  mcs_timeout_seconds: 15
+  minimum_mapped_atom_fraction: 0.45
+  emit_inchi: true
+  reaction_type_rules:
+    hydrogenation: require_bond_order_decrease
+    substitution: require_bond_exchange
+    cyclization: require_bond_formation
+    oxidation: require_graph_change
+    reduction: require_graph_change
+
+visual_structure_review:
+  prompt_version: visual-review-v1-blinded
+  rdkit_render_timeout_seconds: 60
+  reviewer_timeout_seconds: 180
+  require_blinded_independent_reviewer: true

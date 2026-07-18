@@ -1,0 +1,15 @@
+# Optional candidate-only visual topology backend.  The normal pipeline does
+# not read this file implicitly: pass one explicit CLI backend per run.
+openchemie_topology:
+  runner: tools/local_openchemie_topology_runner.py
+  python_executable: C:/Users/Administrator/Documents/AI4S/e/oc/python.exe
+  rxnscribe_model: C:/Users/Administrator/Documents/AI4S/chem-literature-workflow/var/models/OpenChemIE/RxnScribe/pix2seq_reaction_full.ckpt
+  coref_model: C:/Users/Administrator/Documents/AI4S/chem-literature-workflow/var/models/OpenChemIE/MolDetect/coref_best_hf.ckpt
+  device: cpu
+  runtime_offline: true
+  contract:
+    input: "{figure_id,image_path,image_sha256,image_width,image_height}"
+    output: "{status,structure_regions,arrows,condition_regions,label_observations,runtime}"
+    role_topology_without_arrow_bbox_status: CANDIDATES_PARTIAL
+    local_ocr: requires_explicit_provisioned_easyocr_assets
+    no_ocsr: true

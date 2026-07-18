@@ -1,0 +1,29 @@
+schema_name: chem_workflow.standard_csv
+schema_version: "1.1.0"
+columns:
+  - 序号
+  - Reactant SMILES
+  - Product SMILES
+  - Solvent SMILES
+  - Additive SMILES
+  - Metal
+  - Ligand SMILES
+  - Catalyst SMILES(RDKit)
+  - Pressure/atm
+  - Temperature/C
+  - S/C
+  - ddG
+  - ee
+  - Scaffold type
+  - Multi-scaffold type
+  - Dihedral Tag
+  - Match Pattern
+  - Match Pattern Back
+  - Match Index
+  - Olefin Type
+  - DOI
+rules:
+  source_of_truth: reaction_graph
+  blank_requires_provenance_status: true
+  ai_authored_smiles_allowed: false
+  row_numbering: one_based_contiguous

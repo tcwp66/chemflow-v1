@@ -1,0 +1,3 @@
+case_id: clean_single_reaction
+enabled: false
+purpose: future single-reaction happy-path contract test

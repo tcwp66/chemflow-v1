@@ -1,0 +1,13 @@
+# Deterministic RDKit validation policy.  These values gate diagnostics only;
+# they never repair a candidate, infer a reaction type, or release a structure.
+rdkit_validation:
+  mcs_timeout_seconds: 15
+  minimum_mapped_atom_fraction: 0.45
+  emit_inchi: true
+  staged_sanitize: true
+  reaction_type_rules:
+    hydrogenation: require_bond_order_decrease
+    substitution: require_bond_exchange
+    cyclization: require_bond_formation
+    oxidation: require_graph_change
+    reduction: require_graph_change

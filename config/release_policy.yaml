@@ -1,0 +1,42 @@
+policy_id: chemflow-release-policy-v1
+policy_version: "1.0.0"
+immutable_rules:
+  ai_may_modify_release_flags: false
+  ai_may_generate_smiles: false
+  graph_must_be_ready_for_csv: true
+  unknown_schema_fields_allowed: false
+  mock_or_fixture_fallback_allowed: false
+rules:
+  - id: DUAL_OCSR_VISUAL_RDKIT_AUTO_PASS
+    when: dual_ocsr_isomorphic_and_visual_pass_and_rdkit_connectivity_pass
+    action: AUTO_RELEASE
+  - id: DUAL_OCSR_CONFLICT
+    when: dual_ocsr_conflict
+    action: AI_REVIEW_REQUIRED
+  - id: CROP_FAILURE
+    when: crop_qc_failed
+    action: AI_REVIEW_THEN_RECROP_QC
+  - id: STEREO_CONFLICT
+    when: connectivity_agrees_and_stereo_conflicts
+    action: STEREO_REVIEW_REQUIRED
+  - id: UNDEFINED_MARKUSH_OR_DUMMY
+    when: unresolved_dummy_atom_or_r_group_or_open_fragment
+    action: BLOCKED_FROM_RELEASE
+  - id: MCS_AMBIGUITY
+    when: mcs_mapping_ambiguous
+    action: REVIEW_QUEUE
+  - id: METAL_COMPLEX_PARTIAL
+    when: metal_complex_partial_validation
+    action: CONTROLLED_REVIEW_REQUIRED
+  - id: AI_BACKRENDER_INCOMPLETE
+    when: ai_review_without_completed_backrender_review
+    action: BLOCKED_FROM_RELEASE
+  - id: SOURCE_EVIDENCE_INSUFFICIENT
+    when: source_image_or_text_evidence_insufficient
+    action: HUMAN_REVIEW_REQUIRED
+  - id: VISUAL_REVIEW_FAILURE
+    when: visual_review_failed
+    action: BLOCKED_FROM_REACTION_GRAPH
+  - id: GRAPH_NOT_READY
+    when: reaction_graph_not_ready_for_export
+    action: BLOCKED_FROM_CSV

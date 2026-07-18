@@ -1,0 +1,22 @@
+# Explicit local DECIMER-Image-Segmentation boundary.  The CLI receives the
+# command directly today; this file records the pinned deployment contract.
+decimer_segmentation:
+  runner: tools/local_decimer_segmentation_runner.py
+  python_executable: C:/Users/Administrator/Documents/AI4S/e/dec/python.exe
+  weights: var/models/DECIMER-Image-Segmentation/mask_rcnn_molecule.h5
+  runtime_offline: true
+  mask_encoding: png_base64_utf8_json
+  coordinate_system: FIGURE_IMAGE_PX_TOP_LEFT
+  cache:
+    matplotlib: var/cache/matplotlib
+    numba: var/cache/numba
+  alignment:
+    minimum_score: 0.32
+    minimum_margin: 0.12
+  crops:
+    bbox_padding_px: 8
+    context_padding_ratio: 0.22
+  qc:
+    maximum_mask_difference_ratio: 0.42
+    context_overlap_ratio: 0.015
+    mask_overlap_ratio: 0.02

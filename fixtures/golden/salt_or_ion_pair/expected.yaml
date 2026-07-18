@@ -1,0 +1,10 @@
+fixture_id: salt_or_ion_pair
+placeholder: true
+input_evidence: {source_files: [], sha256: [], pages: []}
+expected_structure_boxes: []
+expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_CONFIRMED}
+expected_smiles_or_status: [{status: VALID_MULTICOMPONENT}]
+expected_stereo_status: [{status: NOT_APPLICABLE}]
+expected_conditions: {}
+expected_module_statuses: {crop_qc: VALID_MULTICOMPONENT}
+release_decision: HUMAN_REVIEW_REQUIRED

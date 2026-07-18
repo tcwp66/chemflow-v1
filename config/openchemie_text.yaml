@@ -1,0 +1,12 @@
+# Explicit, reproducible local assets for the optional candidate-only text runner.
+# No workflow stage downloads a model implicitly at runtime.
+openchemie:
+  python_executable: "C:/Users/Administrator/Documents/AI4S/e/oc/python.exe"
+  chemrxnextractor_model_dir: "C:/Users/Administrator/Documents/AI4S/chem-literature-workflow/var/models/OpenChemIE/ChemRxnExtractor/cre_models_v0.1"
+  chemner_checkpoint: "models/openchemie/chemner/best.ckpt"
+  chemner_checkpoint_repo: "Ozymandias314/ChemNERckpt"
+  chemner_backbone_repo: "dmis-lab/biobert-large-cased-v1.1"
+  # ChemNER's Lightning checkpoint already contains encoder weights.  This
+  # directory therefore contains only the official config/tokenizer assets.
+  chemner_tokenizer_dir: "models/openchemie/biobert-large-cased-v1.1"
+  runtime_offline: true

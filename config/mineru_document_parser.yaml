@@ -1,0 +1,14 @@
+# This adapter never parses a complete paper by default.  Input PDF and pages are
+# intentionally CLI arguments so every run records a bounded, reviewable scope.
+document_parser:
+  adapter: mineru
+  render_dpi: 150
+  mineru_backend: pipeline
+  mineru_method: auto
+  mineru_executable: mineru
+  # Provide the absolute path with --mineru-config.  The value is passed only
+  # to the MinerU subprocess as MINERU_TOOLS_CONFIG_JSON and is hash-recorded.
+  mineru_tools_config: null
+  pdftoppm_executable: pdftoppm
+  require_bounded_page_selection: true
+  render_visualization: true

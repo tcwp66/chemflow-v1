@@ -1,0 +1,10 @@
+fixture_id: metal_complex
+placeholder: true
+input_evidence: {source_files: [], sha256: [], pages: []}
+expected_structure_boxes: []
+expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_CONFIRMED}
+expected_smiles_or_status: [{status: CONNECTIVITY_PARTIAL_VALIDATION}]
+expected_stereo_status: [{status: REVIEW_REQUIRED}]
+expected_conditions: {}
+expected_module_statuses: {validator: REVIEW_REQUIRED}
+release_decision: CONTROLLED_REVIEW_REQUIRED

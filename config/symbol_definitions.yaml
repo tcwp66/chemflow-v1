@@ -1,0 +1,12 @@
+symbol_definitions:
+  resolver_version: "1.0.0"
+  definition_sources:
+    - local_structure_annotation
+    - figure_caption
+    - scheme_annotation
+    - r_group_table
+    - body_first_definition
+    - supporting_information
+  unresolved_action: REVIEW_REQUIRED
+  allow_default_ar_to_phenyl: false
+  allow_unproven_dummy_atom: false

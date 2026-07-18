@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from chem_workflow.modules.reaction_graph import ReactionGraphBuilder, ReactionGraphSettings
+from chem_workflow.orchestration.run_context import RunContext
+from chem_workflow.statuses.common import ModuleStatus
+
+
+def _structure(structure_id: str, label: str, smiles: str) -> dict:
+    return {
+        "structure_id": structure_id,
+        "segment_id": f"segment-{structure_id}",
+        "compound_label": label,
+        "canonical_smiles_isomeric": smiles,
+        "canonical_smiles_connectivity": smiles,
+        "inchi": None,
+        "inchikey": f"KEY-{structure_id}",
+        "molecular_formula": "C2H6",
+        "formal_charge": 0,
+        "component_type": "SINGLE_COMPONENT",
+        "connectivity_status": "CONNECTIVITY_VALID",
+        "stereo_status": "STEREO_NOT_APPLICABLE",
+        "release_connectivity": True,
+        "release_to_graph": True,
+        "input_gate_status": "ACCEPTED",
+        "validation_messages": [],
+        "evidence_refs": [f"validated-{structure_id}"],
+    }
+
+
+def _semantic(event_id: str, reactants: list[str], products: list[str], *, conditions: dict | None = None, scope: str | None = None) -> dict:
+    result = {
+        "event_id": event_id,
+        "reactant_labels": reactants,
+        "product_labels": products,
+        "reaction_type": "hydrogenation",
+        "metal": [], "catalysts": [], "ligand": [], "solvents": ["THF"], "additives": [], "gases": [],
+        "conditions": {"temperature_c": 25, "pressure_atm": None, "time_h": 2, "equivalents": [], "mol_percent": [], "yield_percent": 95, "ee_percent": None, "dr": None, "inherited_from": None, **(conditions or {})},
+        "field_confidences": {}, "evidence_refs": [f"event-{event_id}"], "status": "TEXT_CONFIRMED", "coreference_status": "RESOLVED",
+    }
+    if scope:
+        result["reaction_scope"] = scope
+    return result
+
+
+def _reaction(reaction_id: str, reactants: list[str], products: list[str]) -> dict:
+    return {
+        "reaction_id": reaction_id,
+        "reactant_structure_ids": reactants,
+        "product_structure_ids": products,
+        "reaction_type": "hydrogenation",
+        "reaction_type_compatibility": "REACTION_TYPE_COMPATIBLE",
+        "structure_consistency_status": "REACTION_STRUCTURE_VALID",
+        "release_to_graph": True,
+        "validation_messages": [],
+        "provenance": {"mcs_mapping_ambiguous": False},
+        "evidence_refs": [f"reaction-{reaction_id}"],
+    }
+
+
+def _write_inputs(tmp_path: Path, *, structures: list[dict] | None = None, reactions: list[dict] | None = None, event_scopes: dict[str, str] | None = None, visual_fail_ids: set[str] | None = None, mcs_ambiguous_ids: set[str] | None = None, inherited_conflict: bool = False) -> dict[str, Path]:
+    structures = structures or [_structure("s-a", "A", "CC"), _structure("s-b", "B", "CCC")]
+    reactions = reactions or [_reaction("R001", ["s-a"], ["s-b"])]
+    visual_fail_ids = visual_fail_ids or set()
+    mcs_ambiguous_ids = mcs_ambiguous_ids or set()
+    for item in reactions:
+        if item["reaction_id"] in mcs_ambiguous_ids:
+            item["provenance"] = {"mcs_mapping_ambiguous": True}
+    visual = {
+        "document_id": "paper",
+        "reviews": [
+            {
+                "structure_id": item["structure_id"],
+                "review_status": "VISUAL_REVIEW_FAIL" if item["structure_id"] in visual_fail_ids else "VISUAL_REVIEW_PASS",
+                "release_to_graph": item["structure_id"] not in visual_fail_ids,
+                "visual_stereo_pass": True,
+                "stereo_match": None,
+                "rdkit_stereo_status": "RDKIT_STEREO_PASS",
+                "evidence_refs": [f"visual-{item['structure_id']}"],
+            }
+            for item in structures
+        ],
+    }
+    topology_reactions, mappings, provisional, events = [], [], [], []
+    for index, item in enumerate(reactions, start=1):
+        rid = item["reaction_id"]
+        reactant_objects = [f"obj-{rid}-r-{offset}" for offset, _ in enumerate(item["reactant_structure_ids"], start=1)]
+        product_objects = [f"obj-{rid}-p-{offset}" for offset, _ in enumerate(item["product_structure_ids"], start=1)]
+        topology_reactions.append({"reaction_id": rid, "figure_id": f"scheme-{index}", "reactant_object_ids": reactant_objects, "product_object_ids": product_objects, "arrow_ids": [f"arrow-{rid}"], "condition_region_ids": [f"condition-{rid}"], "direction": "LEFT_TO_RIGHT", "status": "TOPOLOGY_CONFIRMED", "evidence_refs": [f"topology-{rid}"]})
+        for object_id, structure_id, role in [*zip(reactant_objects, item["reactant_structure_ids"], ["REACTANT"] * len(reactant_objects), strict=True), *zip(product_objects, item["product_structure_ids"], ["PRODUCT"] * len(product_objects), strict=True)]:
+            label = next(structure["compound_label"] for structure in structures if structure["structure_id"] == structure_id)
+            mappings.append({"figure_object_id": object_id, "compound_label": label, "reaction_role": role, "text_event_id": f"event-{rid}", "mapping_evidence": [f"mapping-{object_id}"], "confidence": 0.99, "status": "MULTIMODAL_CONFIRMED"})
+        provisional.append({"provisional_reaction_id": f"mapped-{rid}", "topology_reaction_id": rid, "text_event_id": f"event-{rid}", "figure_id": f"scheme-{index}", "status": "MULTIMODAL_CONFIRMED", "provenance_ids": [f"mapping-reaction-{rid}"]})
+        event = _semantic(f"event-{rid}", [next(structure["compound_label"] for structure in structures if structure["structure_id"] == sid) for sid in item["reactant_structure_ids"]], [next(structure["compound_label"] for structure in structures if structure["structure_id"] == sid) for sid in item["product_structure_ids"]], scope=(event_scopes or {}).get(rid))
+        if inherited_conflict and index == 1:
+            event["inherited_conditions"] = {"temperature_c": 20}
+        events.append(event)
+    objects = {
+        "validated_structures": {"document_id": "paper", "validated_structures": structures},
+        "validated_reactions": {"document_id": "paper", "validated_reactions": reactions},
+        "visual_reviews": visual,
+        "resolved_structures": {"document_id": "paper", "structures": [{"structure_id": item["structure_id"], "reaction_role": "reactant", "evidence_refs": [f"resolved-{item['structure_id']}"]} for item in structures]},
+        "reaction_topology": {"document_id": "paper", "figure_reactions": topology_reactions, "condition_regions": [{"condition_region_id": f"condition-{item['reaction_id']}", "text": "25 C, 2 h", "evidence_refs": [f"condition-{item['reaction_id']}"], "status": "CONDITION_REGION_DETECTED"} for item in reactions]},
+        "multimodal_mapping": {"document_id": "paper", "mappings": mappings, "provisional_reactions": provisional},
+        "chemical_semantics": {"document_id": "paper", "reaction_events": events},
+        "symbol_definitions": {"document_id": "paper", "definitions": []},
+    }
+    paths = {name: tmp_path / f"{name}.json" for name in objects}
+    for name, value in objects.items():
+        paths[name].write_text(json.dumps(value), encoding="utf-8")
+    return paths
+
+
+def _run(tmp_path: Path, default_config, paths: dict[str, Path]):
+    return ReactionGraphBuilder(
+        ReactionGraphSettings(
+            validated_structures_path=paths["validated_structures"], validated_reactions_path=paths["validated_reactions"],
+            visual_reviews_path=paths["visual_reviews"], resolved_structures_path=paths["resolved_structures"],
+            reaction_topology_path=paths["reaction_topology"], multimodal_mapping_path=paths["multimodal_mapping"],
+            chemical_semantics_path=paths["chemical_semantics"], symbol_definitions_path=paths["symbol_definitions"],
+        )
+    ).run(context=RunContext("reaction-graph", tmp_path / "run", default_config), dependencies={}, input_fingerprint="fixture")
+
+
+def test_graph_builds_ready_single_reaction_and_reuses_checkpoint(tmp_path, default_config) -> None:
+    paths = _write_inputs(tmp_path)
+    first = _run(tmp_path, default_config, paths)
+    second = _run(tmp_path, default_config, paths)
+    assert first.status is ModuleStatus.SUCCESS
+    graph = first.artifact["data"]
+    assert graph["graph_status"] == "GRAPH_COMPLETE"
+    assert len(graph["compound_nodes"]) == 3  # A, B, plus text-only THF solvent
+    assert graph["reaction_nodes"][0]["export_status"] == "READY_FOR_EXPORT"
+    assert {item["relation_type"] for item in graph["relations"]} >= {"REACTANT_IN", "PRODUCES", "USES_SOLVENT"}
+    assert Path(graph["outputs"]["reaction_graph"]).is_file()
+    assert second.artifact["metrics"]["checkpoint_hit"] is True
+
+
+def test_graph_blocks_visual_failure_mcs_ambiguity_and_condition_conflict(tmp_path, default_config) -> None:
+    paths = _write_inputs(tmp_path, visual_fail_ids={"s-a"}, mcs_ambiguous_ids={"R001"}, inherited_conflict=True)
+    result = _run(tmp_path, default_config, paths)
+    assert result.status is ModuleStatus.REVIEW_REQUIRED
+    reaction = result.artifact["data"]["reaction_nodes"][0]
+    assert reaction["export_status"] == "BLOCKED_FROM_EXPORT"
+    assert {"PARTICIPANT_MISSING", "PARTICIPANT_BINDING_AMBIGUOUS", "CONDITION_CONFLICT"} & set(reaction["blocking_statuses"])
+    assert any(node["node_status"] == "PLACEHOLDER_UNRESOLVED" for node in result.artifact["data"]["compound_nodes"])
+
+
+def test_graph_builds_multistep_route_and_keeps_mechanistic_event_blocked(tmp_path, default_config) -> None:
+    structures = [_structure("s-a", "A", "CC"), _structure("s-b", "B", "CCC"), _structure("s-c", "C", "CCCC"), _structure("s-m", "M", "CO")]
+    reactions = [_reaction("R001", ["s-a"], ["s-b"]), _reaction("R002", ["s-b"], ["s-c"]), _reaction("R003", ["s-m"], ["s-a"])]
+    paths = _write_inputs(tmp_path, structures=structures, reactions=reactions, event_scopes={"R003": "MECHANISTIC"})
+    result = _run(tmp_path, default_config, paths)
+    graph = result.artifact["data"]
+    route = next(item for item in graph["routes"] if item["ordered_reaction_ids"] == ["R001", "R002"])
+    assert route["route_type"] == "LINEAR"
+    by_id = {item["reaction_id"]: item for item in graph["reaction_nodes"]}
+    assert by_id["R003"]["export_status"] == "BLOCKED_FROM_EXPORT"
+    assert "NON_EXPORTABLE_REACTION_SCOPE" in by_id["R003"]["blocking_statuses"]

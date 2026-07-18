@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chem-literature-workflow"
+version = "0.1.0"
+description = "Schema-first scaffold for deterministic chemistry literature reaction extraction"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "jsonschema>=4.21",
+  "numpy>=1.26",
+  "Pillow>=10.0",
+  "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+# Tests render a three-page PDF to verify bbox-to-image mapping.  PyMuPDF is a
+# PDF rasterizer only; it does not introduce OCR or a chemistry model.
+dev = ["pytest>=8.0", "PyMuPDF>=1.24"]
+# Optional bounded page renderer when Poppler's pdftoppm is unavailable.  This is
+# not a document parser, OCR engine, or ML model.
+pdf-render = ["PyMuPDF>=1.24"]
+
+[project.scripts]
+chem-workflow = "chem_workflow.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+pythonpath = ["src"]

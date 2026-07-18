@@ -1,0 +1,10 @@
+# Candidate-layer defaults.  This file documents the real OCSR boundary; it
+# intentionally contains no reaction, structure-validation, or selection rule.
+ocsr:
+  molscribe_variants: [RGB, GRAY, DENOISE]
+  decimer_image_transformer_variants: [RGB]
+  max_segment_workers: 1
+  parallel_models: true
+  model_timeout_seconds: 180
+  retry_count: 1
+  cache_version: 3

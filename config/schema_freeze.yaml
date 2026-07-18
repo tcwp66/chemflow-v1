@@ -1,0 +1,17 @@
+release_id: chemflow-test-candidate-1
+schema_version: "1.1.0"
+unknown_fields: REJECT
+artifacts:
+  document_layout: {schema_name: chem_workflow.document_layout, producer_module: document_parser, version_field: normalizer_version}
+  chemical_semantics: {schema_name: chem_workflow.chemical_semantics, producer_module: semantic_parser, version_field: parser_version}
+  symbol_definitions: {schema_name: chem_workflow.symbol_definitions, producer_module: symbol_definition_resolver, version_field: resolver_version}
+  reaction_topology: {schema_name: chem_workflow.reaction_topology, producer_module: topology_parser, version_field: parser_version}
+  multimodal_mapping: {schema_name: chem_workflow.multimodal_mapping, producer_module: multimodal_mapper, version_field: mapper_version}
+  structure_segments: {schema_name: chem_workflow.structure_segment, producer_module: structure_segmenter, version_field: segmenter_version}
+  crop_qc: {schema_name: chem_workflow.crop_qc, producer_module: crop_qc, version_field: qc_version}
+  ocsr_candidates: {schema_name: chem_workflow.ocsr_candidates, producer_module: ocsr, version_field: ocsr_version}
+  resolved_structures: {schema_name: chem_workflow.structure_arbitration, producer_module: structure_resolver, version_field: arbitration_version}
+  validated_structures: {schema_name: chem_workflow.rdkit_validation, producer_module: validator, version_field: validator_version}
+  validated_reactions: {schema_name: chem_workflow.rdkit_validation, producer_module: validator, version_field: validator_version}
+  visual_structure_review: {schema_name: chem_workflow.visual_structure_review, producer_module: visual_structure_reviewer, version_field: reviewer_version}
+  reaction_graph: {schema_name: chem_workflow.reaction_graph, producer_module: reaction_graph, version_field: graph_builder_version}

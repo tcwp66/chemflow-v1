@@ -1,0 +1,3 @@
+case_id: dual_ocsr_conflict
+enabled: false
+purpose: future bounded candidate arbitration test

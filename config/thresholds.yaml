@@ -1,0 +1,15 @@
+# Reserved policy surface. Mock modules do not apply chemistry thresholds.
+crop_qc:
+  minimum_ink_retention: null
+  maximum_border_contact: null
+  require_single_target: true
+
+mapping:
+  minimum_confidence: null
+
+ocsr:
+  minimum_candidate_confidence: null
+
+validation:
+  minimum_mcs_coverage: null
+  maximum_atom_delta: null

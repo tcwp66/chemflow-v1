@@ -1,0 +1,24 @@
+{
+  "document_id": "openchemie-model-smoke",
+  "source_file": "fixture://openchemie-model-smoke.pdf",
+  "layout_json_path": "fixture://openchemie_model_smoke_layout.json",
+  "pages": [
+    {
+      "page_number": 1,
+      "text_blocks": [
+        {
+          "block_id": "text-model-smoke",
+          "block_type": "TEXT",
+          "page_number": 1,
+          "bbox": [10, 10, 500, 35],
+          "reading_order_index": 0,
+          "confidence": 0.99,
+          "source_type": "MINERU_CONTENT_LIST",
+          "content": "Copper-catalyzed hydrogenation of compound 2a afforded product 3a in tBuOH."
+        }
+      ],
+      "captions": [],
+      "table_blocks": []
+    }
+  ]
+}

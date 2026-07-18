@@ -1,0 +1,3 @@
+case_id: substrate_scope
+enabled: false
+purpose: future shared-scaffold and row-mapping contract test
