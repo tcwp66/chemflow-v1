@@ -46,6 +46,7 @@ class StructureCandidateArbitrator(StructureResolverModule):
     """Fixed deterministic resolver stage plus an external, bounded AI hook."""
 
     stage_id = "structure_arbitration"
+    producer_module = "structure_resolver"
     schema_name = "chem_workflow.structure_arbitration"
     output_schema = STRUCTURE_ARBITRATION_SCHEMA
 

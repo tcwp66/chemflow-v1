@@ -33,6 +33,7 @@ from chem_workflow.mocks import create_mock_registry
 from chem_workflow.orchestration.dependency_graph import DEPENDENCIES, STAGE_ORDER
 from chem_workflow.orchestration.pipeline import Pipeline
 from chem_workflow.orchestration.run_context import RunContext
+from chem_workflow.orchestration.schema_audit import FrozenSchemaAuditor
 from chem_workflow.orchestration.single_stage import run_single_stage
 from chem_workflow.schemas import SCHEMA_REGISTRY
 from chem_workflow.schemas.common import validate_artifact
@@ -64,6 +65,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     validate = subparsers.add_parser("validate-artifact", help="Validate one checkpoint artifact envelope")
     validate.add_argument("path", type=Path)
+
+    schema_audit = subparsers.add_parser(
+        "schema-audit",
+        help="Audit artifact envelopes against the frozen contract without modifying legacy JSON",
+    )
+    schema_audit.add_argument("--freeze", type=Path, default=project_root() / "config" / "schema_freeze.yaml")
+    schema_audit.add_argument("--artifact", action="append", default=[], help="Logical binding NAME=PATH; repeat for each artifact")
+    schema_audit.add_argument("--output", type=Path, required=True, help="Destination schema_audit.json")
 
     layout = subparsers.add_parser(
         "document-layout",
@@ -983,6 +992,12 @@ def command_test_readiness(args: argparse.Namespace) -> int:
     return 0 if report["ready_for_real_test"] else 1
 
 
+def command_schema_audit(args: argparse.Namespace) -> int:
+    report = FrozenSchemaAuditor(args.freeze).write(_parse_artifact_bindings(args.artifact), args.output.resolve())
+    print(json.dumps({"passed": report["passed"], "schema_version": report["schema_version"], "output": str(args.output.resolve()), "records": report["records"]}, ensure_ascii=False, indent=2))
+    return 0 if report["passed"] else 1
+
+
 def _entity_registry_from_config(path: Path) -> EntityRegistry:
     config = load_config(path.resolve()).get("entity_registry")
     if not isinstance(config, dict):
@@ -1021,6 +1036,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return command_run_stage(args)
     if args.command == "validate-artifact":
         return command_validate_artifact(args.path)
+    if args.command == "schema-audit":
+        return command_schema_audit(args)
     if args.command == "document-layout":
         return command_document_layout(args)
     if args.command == "chemical-semantics":

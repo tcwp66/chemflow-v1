@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from chem_workflow.interfaces.module_result import ModuleResult
 from chem_workflow.schemas.common import make_artifact, validate_artifact
 from chem_workflow.statuses.common import BLOCKING_STATUSES, ModuleStatus
+from chem_workflow import __version__ as CHEM_WORKFLOW_VERSION
 
 if TYPE_CHECKING:
     from chem_workflow.orchestration.run_context import RunContext
@@ -26,6 +27,11 @@ class BaseModule(ABC):
     stage_id: str
     schema_name: str
     output_schema: dict[str, Any]
+    # A stage may expose a stable producer identity different from the
+    # executable stage id (for example, ``rdkit_validator`` is produced by the
+    # ``validator`` module).  This is contract metadata, not inferred output.
+    producer_module: str | None = None
+    producer_version: str = CHEM_WORKFLOW_VERSION
 
     @abstractmethod
     def empty_data(self) -> dict[str, Any]:
@@ -83,6 +89,8 @@ class BaseModule(ABC):
             stage_id=self.stage_id,
             status=execution.status,
             data=execution.data,
+            producer_module=self.producer_module or self.stage_id,
+            producer_version=self.producer_version,
             provenance=execution.provenance,
             issues=execution.issues,
             metrics=execution.metrics,
@@ -96,6 +104,8 @@ class BaseModule(ABC):
                 stage_id=self.stage_id,
                 status=ModuleStatus.FAILED,
                 data=self.empty_data(),
+                producer_module=self.producer_module or self.stage_id,
+                producer_version=self.producer_version,
                 issues=[
                     {
                         "code": "OUTPUT_SCHEMA_VALIDATION_FAILED",

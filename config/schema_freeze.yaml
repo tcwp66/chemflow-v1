@@ -1,6 +1,12 @@
-release_id: chemflow-test-candidate-1
-schema_version: "1.1.0"
+release_id: chemflow-test-candidate-2
+schema_version: "2.0.0"
 unknown_fields: REJECT
+artifact_envelope:
+  required_fields: [schema_name, schema_version, producer_module, producer_version, run_id, stage_id, status, created_at, data, provenance, issues, metrics]
+legacy_policy:
+  mutate_legacy_files: false
+  reuse_legacy_files: false
+  archive_mode: MANIFEST_ONLY
 artifacts:
   document_layout: {schema_name: chem_workflow.document_layout, producer_module: document_parser, version_field: normalizer_version}
   chemical_semantics: {schema_name: chem_workflow.chemical_semantics, producer_module: semantic_parser, version_field: parser_version}

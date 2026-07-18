@@ -385,8 +385,8 @@ python -m chem_workflow preflight `
 python -m chem_workflow test-readiness `
   --config .\config\release_gate.yaml `
   --input D:\papers\candidate.pdf `
-  --artifact document_layout=D:\run\document_layout.json `
-  --artifact chemical_semantics=D:\run\chemical_semantics.json
+  --artifact document_layout=D:\run\checkpoints\document_parser.json `
+  --artifact chemical_semantics=D:\run\checkpoints\semantic_parser.json
 ```
 
 `config/schema_freeze.yaml` maps every public production artifact to its
@@ -395,6 +395,22 @@ underlying schema validator. `config/release_policy.yaml` is the single
 release-matrix record: AI cannot write SMILES or release flags, failed visual
 review cannot enter the Reaction Graph, and non-READY graph reactions cannot
 enter the AHO CSV.
+
+The frozen `2.0.0` envelope additionally records `producer_module` and
+`producer_version`. For release readiness, bind the canonical checkpoint
+envelope (`checkpoints/<stage>.json`), not an older bare projection under an
+`artifacts/` directory. Bare projections remain usable for visual debugging,
+but are deliberately classified as legacy and cannot be metadata-patched into
+the current contract. Audit existing material without changing it:
+
+```powershell
+python -m chem_workflow schema-audit `
+  --artifact document_layout=D:\old-run\artifacts\document_parser\document_layout.json `
+  --output D:\old-run\schema_audit.json
+```
+
+Every incompatible record receives `RERUN_DECLARED_PRODUCER`; the audit never
+rewrites, moves, or deletes historical evidence.
 
 `fixtures/golden/` contains the formal benchmark format and reserved cases for
 scope, routes, crop pollution, dual-OCSR disagreements, Markush/open

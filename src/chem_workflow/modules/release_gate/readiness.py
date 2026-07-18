@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
-from jsonschema import Draft202012Validator
-
-from chem_workflow.io import atomic_write_json, load_json, sha256_value
+from chem_workflow.io import atomic_write_json
 from chem_workflow.modules.release_gate.preflight import ReleasePreflight
-from chem_workflow.schemas import SCHEMA_REGISTRY
+from chem_workflow.orchestration.schema_audit import FrozenSchemaAuditor
 from chem_workflow.schemas.common import SCHEMA_VERSION
 
 
@@ -36,73 +33,12 @@ CACHE_INVALIDATION_MATRIX = {
     "conditions": ["reaction_graph", "aho_csv"],
     "csv_format_config": ["aho_csv"],
 }
-PUBLIC_PROJECTION_FIELDS = {
-    "document_layout": {"document_id", "layout_json_path", "normalizer_version", "page_selection", "pages", "parse_backend", "raw_mineru_outputs", "source_file", "source_sha256", "source_size_bytes"},
-    "chemical_semantics": {"candidate_backend", "compound_registry", "document_id", "document_status", "entities", "evidence_records", "model_candidates", "parser_version", "reaction_events", "retrieved_blocks", "semantic_output_path", "source_layout_path", "source_layout_sha256", "status_summary", "text_reactions"},
-    "symbol_definitions": {"document_id", "resolver_version", "definitions", "status_summary"},
-    "reaction_topology": {"document_id", "parser_version", "figure_reactions", "condition_regions", "status_summary", "document_status"},
-    "multimodal_mapping": {"document_id", "mapper_version", "mappings", "provisional_reactions", "status_summary", "document_status"},
-    "structure_segments": {"candidate_backend", "document_id", "document_status", "figures", "segment_output_path", "segmenter_version", "segments", "source_layout_path", "source_mapping_path", "source_topology_path", "status_summary", "unresolved_objects"},
-    "crop_qc": {"document_id", "source_segments_path", "qc_output_path", "qc_version", "crops", "unresolved_objects", "status_summary", "document_status"},
-    "ocsr_candidates": {"document_id", "document_status", "execution_config", "ocsr_output_path", "ocsr_version", "source_crop_qc_path", "source_segments_path", "status_summary", "targets"},
-    "resolved_structures": {"document_id", "arbitration_version", "structures", "status_summary"},
-    "validated_structures": {"document_id", "validator_version", "structures"},
-    "validated_reactions": {"document_id", "validator_version", "reactions"},
-    "visual_structure_review": {"document_id", "reviewer_version", "reviews", "status_summary"},
-    "reaction_graph": {"graph_id", "document_id", "source_paths", "compound_nodes", "reaction_nodes", "relations", "routes", "graph_status", "graph_provenance", "outputs", "status_summary", "nodes", "edges", "graph_builder_version"},
-}
-
-
 def _yaml(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as handle:
         value = yaml.safe_load(handle) or {}
     if not isinstance(value, dict):
         raise ValueError(f"YAML root must be an object: {path}")
     return value
-
-
-def _data(value: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    if isinstance(value.get("artifact"), dict):
-        value = value["artifact"]
-    if isinstance(value.get("data"), dict) and isinstance(value.get("schema_name"), str):
-        return value["data"], value
-    return value, None
-
-
-def _artifact_schema_check(logical_name: str, path: Path, spec: dict[str, Any]) -> dict[str, Any]:
-    if not path.is_file():
-        return {"artifact": logical_name, "path": str(path), "passed": False, "code": "ARTIFACT_MISSING"}
-    try:
-        raw = load_json(path)
-        if not isinstance(raw, dict):
-            raise ValueError("artifact root is not an object")
-        data, envelope = _data(raw)
-        schema_name = str(spec["schema_name"])
-        schema = SCHEMA_REGISTRY.get(schema_name)
-        if schema is None:
-            raise ValueError(f"schema unavailable: {schema_name}")
-        if envelope is not None:
-            if envelope.get("schema_name") != schema_name or envelope.get("schema_version") != SCHEMA_VERSION:
-                raise ValueError("envelope schema name/version mismatch")
-            Draft202012Validator(schema).validate(envelope)
-        else:
-            allowed = PUBLIC_PROJECTION_FIELDS.get(logical_name)
-            if allowed is None:
-                raise ValueError(f"No frozen public projection schema: {logical_name}")
-            unknown = set(data) - allowed
-            missing = {"document_id"} - set(data)
-            if unknown or missing:
-                raise ValueError(f"public projection unknown={sorted(unknown)} missing={sorted(missing)}")
-        version_field = str(spec["version_field"])
-        version = data.get(version_field)
-        if not isinstance(version, str) or not version:
-            raise ValueError(f"missing producer version: {version_field}")
-        producer = envelope.get("stage_id") if envelope is not None else str(spec["producer_module"])
-        if producer != spec["producer_module"]:
-            raise ValueError(f"producer mismatch: {producer!r}")
-        return {"artifact": logical_name, "path": str(path), "passed": True, "schema_name": schema_name, "schema_version": SCHEMA_VERSION, "producer_module": producer, "producer_version": version, "schema_sha256": sha256_value(schema)}
-    except Exception as exc:
-        return {"artifact": logical_name, "path": str(path), "passed": False, "code": "SCHEMA_INCOMPATIBLE", "detail": f"{type(exc).__name__}: {exc}"}
 
 
 def evaluate_hard_failures(metrics: dict[str, Any], *, execution_mode: str) -> list[str]:
@@ -137,16 +73,14 @@ class ReleaseReadinessRunner:
         if not isinstance(config, dict):
             raise ValueError("release_gate config is required")
         preflight, manifest = ReleasePreflight(self.config_path, self.input_path, self.output_root).run()
-        freeze = _yaml(self.root / str(config["schema_freeze_path"]))
-        schema_records = [
-            _artifact_schema_check(name, self.artifacts[name], spec) if name in self.artifacts else {"artifact": name, "passed": False, "code": "ARTIFACT_NOT_PROVIDED"}
-            for name, spec in freeze.get("artifacts", {}).items() if isinstance(spec, dict)
-        ]
+        auditor = FrozenSchemaAuditor(self.root / str(config["schema_freeze_path"]))
+        schema_audit = auditor.audit(self.artifacts)
+        schema_records = schema_audit["records"]
         policy = self._policy(config)
         cache = self._cache_report()
         fixtures = self._fixture_report()
         guard_cases = self._guard_report()
-        schema_frozen = freeze.get("schema_version") == SCHEMA_VERSION and all(item["passed"] for item in schema_records)
+        schema_frozen = schema_audit["schema_version"] == SCHEMA_VERSION and schema_audit["passed"]
         hard_guards_pass = guard_cases["passed"]
         environment_complete = bool(manifest.get("git_commit") and manifest.get("config_sha256") and manifest.get("module_versions") and manifest.get("checkpoint_sha256"))
         blocked = [*preflight["blocking_issues"], *[f"{item['artifact']}:{item.get('code', 'SCHEMA_INCOMPATIBLE')}" for item in schema_records if not item["passed"]]]
@@ -165,7 +99,7 @@ class ReleaseReadinessRunner:
         ready = bool(schema_frozen and preflight["preflight_pass"] and policy["complete"] and cache["pass"] and hard_guards_pass and fixtures["ready"] and not blocked)
         report = {
             "readiness_version": READINESS_VERSION, "schema_frozen": schema_frozen, "preflight_pass": preflight["preflight_pass"], "environment_manifest_complete": environment_complete, "release_policy_complete": policy["complete"], "cache_invalidation_pass": cache["pass"], "hard_failure_guards_pass": hard_guards_pass, "golden_fixture_ready": fixtures["ready"], "ready_for_real_test": ready,
-            "schema_records": schema_records, "preflight_report": preflight, "release_policy": policy, "cache_invalidation": cache, "hard_failure_guard_tests": guard_cases, "golden_fixtures": fixtures, "blocking_issues": sorted(set(blocked)), "warnings": ["No chemistry extraction, OCSR, OCR, RDKit inference, or full-paper run was performed by the release gate."], "created_at": datetime.now(UTC).isoformat(),
+            "schema_records": schema_records, "schema_audit": schema_audit, "preflight_report": preflight, "release_policy": policy, "cache_invalidation": cache, "hard_failure_guard_tests": guard_cases, "golden_fixtures": fixtures, "blocking_issues": sorted(set(blocked)), "warnings": ["No chemistry extraction, OCSR, OCR, RDKit inference, or full-paper run was performed by the release gate."], "created_at": datetime.now(UTC).isoformat(),
         }
         return {"report": report, "manifest": manifest, "cache": cache}
 

@@ -68,6 +68,7 @@ class RdkitChemicalValidator(BaseModule):
     """Validate only arbitration-selected structures, then compare mapped sides."""
 
     stage_id = "rdkit_validator"
+    producer_module = "validator"
     schema_name = SCHEMA_NAME
     output_schema = RDKIT_VALIDATION_SCHEMA
 
