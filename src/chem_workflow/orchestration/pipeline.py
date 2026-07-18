@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from chem_workflow.interfaces.module_result import ModuleResult
 from chem_workflow.logging.events import WorkflowEvent
 from chem_workflow.logging.logger import JsonlEventLogger
+from chem_workflow.orchestration.cache_coordinator import CacheCoordinator
 from chem_workflow.orchestration.checkpoint import CheckpointStore
 from chem_workflow.orchestration.dependency_graph import DEPENDENCIES, STAGE_ORDER, validate_dependency_graph
 from chem_workflow.orchestration.manifest import RunManifest
@@ -27,7 +28,7 @@ class Pipeline:
     def run(self, context: RunContext, *, force: bool = False) -> PipelineRun:
         context.prepare()
         logger = JsonlEventLogger(context.log_dir / context.config["logging"]["jsonl_filename"])
-        checkpoint_store = CheckpointStore(context.checkpoint_dir)
+        checkpoint_store = CheckpointStore(context.checkpoint_dir, coordinator=CacheCoordinator.from_context(context))
         manifest = RunManifest(context.run_dir / "manifest.json", context.run_id, context.config)
         results: dict[str, ModuleResult] = {}
 
@@ -35,11 +36,18 @@ class Pipeline:
         for stage_id in STAGE_ORDER:
             dependencies = {name: results[name] for name in DEPENDENCIES[stage_id]}
             dependency_artifacts = {name: result.artifact for name, result in dependencies.items()}
-            fingerprint = checkpoint_store.fingerprint(stage_id, dependency_artifacts, context.config)
+            module = self.registry.get(stage_id)
+            fingerprint = checkpoint_store.fingerprint(
+                stage_id,
+                dependency_artifacts,
+                context.config,
+                module=module,
+                explicit_inputs=context.source_inputs if not dependencies else None,
+            )
             result = None if force else checkpoint_store.load(stage_id, fingerprint)
             if result is None:
                 logger.emit(WorkflowEvent("STAGE_STARTED", context.run_id, stage_id, "Stage started"))
-                result = self.registry.get(stage_id).run(
+                result = module.run(
                     context=context,
                     dependencies=dependencies,
                     input_fingerprint=fingerprint,
@@ -49,7 +57,9 @@ class Pipeline:
                 logger.emit(WorkflowEvent("CHECKPOINT_HIT", context.run_id, stage_id, "Reused valid checkpoint"))
 
             results[stage_id] = result
-            manifest.record(result)
+            cache_decision = checkpoint_store.decision_for(stage_id) or {}
+            cache_decision["replay_status"] = checkpoint_store.replay_status_for(stage_id)
+            manifest.record(result, cache_decision=cache_decision)
             logger.emit(
                 WorkflowEvent(
                     "STAGE_FINISHED",

@@ -2,6 +2,9 @@ project:
   name: chem-literature-workflow
   schema_version: "2.0.0"
 
+cache:
+  policy_path: config/cache_policy.yaml
+
 pipeline:
   mode: mock
   checkpoint_enabled: true

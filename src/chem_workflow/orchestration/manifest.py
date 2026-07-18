@@ -27,7 +27,7 @@ class RunManifest:
         }
         self.save()
 
-    def record(self, result: ModuleResult) -> None:
+    def record(self, result: ModuleResult, *, cache_decision: dict[str, Any] | None = None) -> None:
         self.value["stages"][result.stage_id] = {
             "status": result.status.value,
             "started_at": result.started_at,
@@ -36,6 +36,7 @@ class RunManifest:
             "artifact_hash": sha256_value(result.artifact),
             "checkpoint_hit": result.checkpoint_hit,
             "issue_codes": [issue["code"] for issue in result.artifact["issues"]],
+            "cache_decision": cache_decision,
         }
         self.save()
 

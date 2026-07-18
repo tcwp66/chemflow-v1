@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 from chem_workflow.io import atomic_write_json
 from chem_workflow.modules.release_gate.preflight import ReleasePreflight
+from chem_workflow.orchestration.cache_coordinator import CacheCoordinator
 from chem_workflow.orchestration.schema_audit import FrozenSchemaAuditor
 from chem_workflow.schemas.common import SCHEMA_VERSION
 
@@ -25,13 +26,13 @@ REQUIRED_FIXTURES = {
     "ez_stereo", "axial_stereo", "mcs_ambiguity",
 }
 CACHE_INVALIDATION_MATRIX = {
-    "pdf": ["document_layout", "chemical_semantics", "reaction_topology", "multimodal_mapping", "structure_segments", "crop_qc", "ocsr_candidates", "resolved_structures", "validated_structures", "validated_reactions", "visual_structure_review", "reaction_graph", "aho_csv"],
-    "mineru_layout": ["chemical_semantics", "reaction_topology", "multimodal_mapping", "structure_segments", "crop_qc", "ocsr_candidates", "resolved_structures", "validated_structures", "validated_reactions", "visual_structure_review", "reaction_graph", "aho_csv"],
-    "selected_crop": ["ocsr_candidates", "resolved_structures", "validated_structures", "validated_reactions", "visual_structure_review", "reaction_graph", "aho_csv"],
-    "arbitrated_smiles": ["validated_structures", "validated_reactions", "visual_structure_review", "reaction_graph", "aho_csv"],
-    "visual_review": ["reaction_graph", "aho_csv"],
-    "conditions": ["reaction_graph", "aho_csv"],
-    "csv_format_config": ["aho_csv"],
+    "pdf": ["document_parser", "semantic_parser", "topology_parser", "multimodal_mapper", "structure_segmenter", "crop_qc", "ocsr", "structure_resolver", "validator", "visual_structure_reviewer", "reaction_graph", "exporter"],
+    "mineru_layout": ["semantic_parser", "topology_parser", "multimodal_mapper", "structure_segmenter", "crop_qc", "ocsr", "structure_resolver", "validator", "visual_structure_reviewer", "reaction_graph", "exporter"],
+    "selected_crop": ["ocsr", "structure_resolver", "validator", "visual_structure_reviewer", "reaction_graph", "exporter"],
+    "arbitrated_smiles": ["validator", "visual_structure_reviewer", "reaction_graph", "exporter"],
+    "visual_review": ["reaction_graph", "exporter"],
+    "conditions": ["reaction_graph", "exporter"],
+    "csv_format_config": ["exporter"],
 }
 def _yaml(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as handle:
@@ -77,7 +78,7 @@ class ReleaseReadinessRunner:
         schema_audit = auditor.audit(self.artifacts)
         schema_records = schema_audit["records"]
         policy = self._policy(config)
-        cache = self._cache_report()
+        cache = self._cache_report(config)
         fixtures = self._fixture_report()
         guard_cases = self._guard_report()
         schema_frozen = schema_audit["schema_version"] == SCHEMA_VERSION and schema_audit["passed"]
@@ -110,19 +111,10 @@ class ReleaseReadinessRunner:
         complete = REQUIRED_POLICY_RULES <= rules and immutable.get("ai_may_modify_release_flags") is False and immutable.get("ai_may_generate_smiles") is False and immutable.get("graph_must_be_ready_for_csv") is True and immutable.get("mock_or_fixture_fallback_allowed") is False
         return {"path": str(self.root / str(config["policy_path"])), "policy_id": policy.get("policy_id"), "policy_version": policy.get("policy_version"), "rule_ids": sorted(item for item in rules if isinstance(item, str)), "missing_rules": sorted(REQUIRED_POLICY_RULES - rules), "complete": complete}
 
-    @staticmethod
-    def _cache_report() -> dict[str, Any]:
-        expected = {
-            "pdf": {"aho_csv", "reaction_graph", "document_layout"}, "mineru_layout": {"chemical_semantics", "reaction_topology", "aho_csv"},
-            "selected_crop": {"ocsr_candidates", "validated_structures", "aho_csv"}, "arbitrated_smiles": {"validated_structures", "visual_structure_review", "aho_csv"},
-            "visual_review": {"reaction_graph", "aho_csv"}, "conditions": {"reaction_graph", "aho_csv"}, "csv_format_config": {"aho_csv"},
-        }
-        checks = [{"input_change": key, "expected_downstream": sorted(value), "declared_downstream": CACHE_INVALIDATION_MATRIX.get(key, []), "passed": value <= set(CACHE_INVALIDATION_MATRIX.get(key, []))} for key, value in expected.items()]
-        matrix_pass = all(item["passed"] for item in checks)
-        # Individual OCSR/RDKit/graph/export checkpoints are fingerprinted, but
-        # a single coordinator has not yet been wired into every early stage.
-        # Do not call this production-ready until that enforcement exists.
-        return {"matrix_version": "1.0.0", "checks": checks, "matrix_pass": matrix_pass, "enforcement_pass": False, "pass": False, "blocking_issue": "GLOBAL_CACHE_INVALIDATION_ENFORCEMENT_NOT_WIRED", "note": "The declared invalidation closure is tested, but global invalidation is not yet centrally enforced across every stage; stale reuse therefore remains a release blocker."}
+    def _cache_report(self, config: dict[str, Any]) -> dict[str, Any]:
+        configured = config.get("cache_policy_path", "config/cache_policy.yaml")
+        path = (self.root / str(configured)).resolve()
+        return CacheCoordinator(config={}, project_root=self.root, policy_path=path).verification_report()
 
     def _fixture_report(self) -> dict[str, Any]:
         root = self.root / "fixtures" / "golden"

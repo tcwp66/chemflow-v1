@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Sequence
 
 from chem_workflow.config import load_config
-from chem_workflow.io import load_json, sha256_file
+from chem_workflow.io import atomic_write_json, load_json
+from chem_workflow.orchestration.cache_coordinator import CacheCoordinator
+from chem_workflow.orchestration.checkpoint import run_external_stage
 from chem_workflow.modules.document_parser import MinerUDocumentParser, MinerUSettings
 from chem_workflow.modules.crop_qc import CropQcSettings, CropQualityGate
 from chem_workflow.modules.multimodal_mapper import MultimodalMappingSettings, ReactionMultimodalMapper
@@ -62,6 +64,11 @@ def build_parser() -> argparse.ArgumentParser:
     run_stage.add_argument("--force", action="store_true")
 
     subparsers.add_parser("show-stages", help="Print the fixed stage order and dependencies")
+
+    cache_plan = subparsers.add_parser("cache-plan", help="Preview the fail-closed invalidation closure for declared changes")
+    cache_plan.add_argument("--config", type=Path, default=project_root() / "config" / "default.yaml")
+    cache_plan.add_argument("--change", action="append", required=True, help="Declared cache change key; repeat as needed")
+    cache_plan.add_argument("--output", type=Path, default=None, help="Optional destination cache_invalidation_plan.json")
 
     validate = subparsers.add_parser("validate-artifact", help="Validate one checkpoint artifact envelope")
     validate.add_argument("path", type=Path)
@@ -367,6 +374,16 @@ def command_show_stages() -> int:
     return 0
 
 
+def command_cache_plan(args: argparse.Namespace) -> int:
+    coordinator = CacheCoordinator(config=load_config(args.config.resolve()))
+    plan = coordinator.invalidation_plan(args.change)
+    report = {"plan": plan, "verification": coordinator.verification_report()}
+    if args.output is not None:
+        atomic_write_json(args.output.resolve(), report)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if plan["passed"] and report["verification"]["pass"] else 1
+
+
 def command_run_stage(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_dir = args.run_dir.resolve()
@@ -435,16 +452,11 @@ def command_document_layout(args: argparse.Namespace) -> int:
         pdftoppm_executable=args.pdftoppm_executable,
         render_visualization=not args.no_visualization,
     )
-    result = MinerUDocumentParser(settings).run(
+    result = run_external_stage(
         context=context,
-        dependencies={},
-        input_fingerprint="document-layout-cli",
+        module=MinerUDocumentParser(settings),
+        explicit_inputs={"pdf": args.pdf, "mineru_output": args.mineru_output or ""},
     )
-    checkpoint_path = context.checkpoint_dir / "document_parser.json"
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(checkpoint_path, result.to_dict())
     print(
         json.dumps(
             {
@@ -471,17 +483,14 @@ def command_chemical_semantics(args: argparse.Namespace) -> int:
     if args.openchemie_runner is not None and args.openchemie_command:
         raise SystemExit("Use either --openchemie-runner or --openchemie-command, not both.")
     command = tuple(args.openchemie_command) or ((str(args.openchemie_runner.resolve()),) if args.openchemie_runner is not None else ())
-    result = OpenChemIESemanticParser(
+    module = OpenChemIESemanticParser(
         TextSemanticSettings(
             document_layout_path=layout_path,
             lexicon_path=args.lexicon,
             openchemie_command=command,
         )
-    ).run(context=context, dependencies={}, input_fingerprint=sha256_file(layout_path))
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "semantic_parser.json", result.to_dict())
+    )
+    result = run_external_stage(context=context, module=module, explicit_inputs={"document_layout": layout_path})
     print(
         json.dumps(
             {
@@ -508,18 +517,15 @@ def command_reaction_topology(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("reaction-topology-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = OpenChemIEReactionTopologyParser(
+    module = OpenChemIEReactionTopologyParser(
         TopologySettings(
             document_layout_path=layout_path,
             openchemie_command=tuple(args.openchemie_command),
             openchemie_endpoint=args.openchemie_endpoint,
             render_visualization=not args.no_visualization,
         )
-    ).run(context=context, dependencies={}, input_fingerprint=sha256_file(layout_path))
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "topology_parser.json", result.to_dict())
+    )
+    result = run_external_stage(context=context, module=module, explicit_inputs={"document_layout": layout_path})
     print(
         json.dumps(
             {
@@ -546,17 +552,10 @@ def command_multimodal_mapping(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("multimodal-mapping-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = ReactionMultimodalMapper(
+    module = ReactionMultimodalMapper(
         MultimodalMappingSettings(chemical_semantics_path=semantics_path, reaction_topology_path=topology_path)
-    ).run(
-        context=context,
-        dependencies={},
-        input_fingerprint=sha256_file(semantics_path) + sha256_file(topology_path),
     )
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "multimodal_mapper.json", result.to_dict())
+    result = run_external_stage(context=context, module=module, explicit_inputs={"chemical_semantics": semantics_path, "reaction_topology": topology_path})
     print(
         json.dumps(
             {
@@ -584,7 +583,7 @@ def command_structure_segments(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("structure-segments-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = DecimerStructureSegmenter(
+    module = DecimerStructureSegmenter(
         SegmentationSettings(
             document_layout_path=layout_path,
             reaction_topology_path=topology_path,
@@ -593,15 +592,8 @@ def command_structure_segments(args: argparse.Namespace) -> int:
             render_visualization=not args.no_visualization,
             figure_ids=_parse_identifiers(args.figures),
         )
-    ).run(
-        context=context,
-        dependencies={},
-        input_fingerprint=sha256_file(layout_path) + sha256_file(topology_path) + sha256_file(mapping_path),
     )
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "structure_segmenter.json", result.to_dict())
+    result = run_external_stage(context=context, module=module, explicit_inputs={"document_layout": layout_path, "reaction_topology": topology_path, "multimodal_mapping": mapping_path})
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "structure_segments_path": result.artifact["data"]["segment_output_path"], "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -613,15 +605,11 @@ def command_crop_qc(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("crop-qc-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = CropQualityGate(CropQcSettings(structure_segments_path=segments_path, segment_ids=_parse_identifiers(args.segments))).run(
+    result = run_external_stage(
         context=context,
-        dependencies={},
-        input_fingerprint=sha256_file(segments_path),
+        module=CropQualityGate(CropQcSettings(structure_segments_path=segments_path, segment_ids=_parse_identifiers(args.segments))),
+        explicit_inputs={"structure_segments": segments_path},
     )
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "crop_qc.json", result.to_dict())
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "crop_qc_path": result.artifact["data"]["qc_output_path"], "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -649,7 +637,7 @@ def command_ocsr_candidates(args: argparse.Namespace) -> int:
         model_version=args.decimer_version,
         checkpoint_path=args.decimer_checkpoint,
     )
-    result = DualOcsrCandidateGenerator(
+    module = DualOcsrCandidateGenerator(
         OcsrSettings(
             structure_segments_path=segments_path,
             crop_qc_path=crop_qc_path,
@@ -663,15 +651,8 @@ def command_ocsr_candidates(args: argparse.Namespace) -> int:
         ),
         molscribe_adapter=molscribe,
         decimer_adapter=decimer,
-    ).run(
-        context=context,
-        dependencies={},
-        input_fingerprint=sha256_file(segments_path) + sha256_file(crop_qc_path),
     )
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "ocsr.json", result.to_dict())
+    result = run_external_stage(context=context, module=module, explicit_inputs={"structure_segments": segments_path, "crop_qc": crop_qc_path})
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "ocsr_candidates_path": result.artifact["data"]["ocsr_output_path"], "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -683,7 +664,7 @@ def command_symbol_observations(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("symbol-observations-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = SymbolVisualObserver(
+    module = SymbolVisualObserver(
         SymbolObservationSettings(
             structure_segments_path=segments_path,
             ocr_command=_parse_command_json(args.ocr_command_json, "--ocr-command-json") if args.ocr_command_json else (),
@@ -693,11 +674,8 @@ def command_symbol_observations(args: argparse.Namespace) -> int:
             render_evidence_images=not args.no_evidence_images,
             segment_ids=_parse_identifiers(args.segments),
         )
-    ).run(context=context, dependencies={}, input_fingerprint=sha256_file(segments_path))
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "symbol_observer.json", result.to_dict())
+    )
+    result = run_external_stage(context=context, module=module, explicit_inputs={"structure_segments": segments_path})
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "symbol_observations_path": str(context.artifact_dir / "symbol_observer" / "symbol_observations.json"), "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -716,18 +694,15 @@ def command_symbol_definitions(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("symbol-definitions-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = SymbolDefinitionResolver(
+    module = SymbolDefinitionResolver(
         SymbolDefinitionSettings(
             chemical_semantics_path=paths["--chemical-semantics"],
             structure_segments_path=paths["--structure-segments"],
             ocsr_candidates_path=paths["--ocsr-candidates"],
             symbol_observations_path=paths.get("--symbol-observations"),
         )
-    ).run(context=context, dependencies={}, input_fingerprint="".join(sha256_file(path) for path in paths.values()))
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "symbol_definition_resolver.json", result.to_dict())
+    )
+    result = run_external_stage(context=context, module=module, explicit_inputs=paths)
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "symbol_definitions_path": str(context.artifact_dir / "symbol_definition_resolver" / "symbol_definitions.json"), "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -759,7 +734,7 @@ def command_structure_arbitrate(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("structure-arbitrate-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = StructureCandidateArbitrator(
+    module = StructureCandidateArbitrator(
         ArbitrationSettings(
             crop_qc_path=source_paths["--crop-qc"],
             structure_segments_path=source_paths["--structure-segments"],
@@ -774,11 +749,8 @@ def command_structure_arbitrate(args: argparse.Namespace) -> int:
         rdkit_comparator=JsonCommandRdkitComparator(command, timeout_seconds=args.rdkit_timeout),
         ai_reviewer=JsonDecisionFileReviewProvider(args.ai_review_decisions) if args.ai_review_decisions is not None else None,
         backrender_reviewer=JsonDecisionFileBackrenderProvider(args.backrender_review_decisions) if args.backrender_review_decisions is not None else None,
-    ).run(context=context, dependencies={}, input_fingerprint="".join(sha256_file(path) for path in source_paths.values()))
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "structure_arbitration.json", result.to_dict())
+    )
+    result = run_external_stage(context=context, module=module, explicit_inputs=source_paths)
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "outputs": result.artifact["data"]["outputs"], "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -814,7 +786,7 @@ def command_rdkit_validate(args: argparse.Namespace) -> int:
         raise SystemExit("--minimum-mapped-atom-fraction must be in (0, 1].")
     run_id = args.run_id or datetime.now(UTC).strftime("rdkit-validate-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = RdkitChemicalValidator(
+    module = RdkitChemicalValidator(
         RdkitValidationSettings(
             resolved_structures_path=source_paths["--resolved-structures"],
             reaction_topology_path=source_paths["--reaction-topology"],
@@ -831,11 +803,8 @@ def command_rdkit_validate(args: argparse.Namespace) -> int:
             reaction_ids=_parse_identifiers(args.reactions),
         ),
         provider=JsonCommandRdkitValidationProvider(command, timeout_seconds=args.rdkit_timeout),
-    ).run(context=context, dependencies={}, input_fingerprint="".join(sha256_file(path) for path in source_paths.values()))
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "rdkit_validation.json", result.to_dict())
+    )
+    result = run_external_stage(context=context, module=module, explicit_inputs=source_paths, force=args.force)
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "outputs": result.artifact["data"]["outputs"], "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -866,7 +835,7 @@ def command_visual_structure_review(args: argparse.Namespace) -> int:
     run_id = args.run_id or datetime.now(UTC).strftime("visual-structure-review-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
     reviewer = JsonCommandVisualReviewer(review_command, timeout_seconds=args.review_timeout) if review_command else None
-    result = VisualStructureReviewer(
+    module = VisualStructureReviewer(
         VisualStructureReviewSettings(
             validated_structures_path=source_paths["--validated-structures"],
             resolved_structures_path=source_paths["--resolved-structures"],
@@ -877,11 +846,8 @@ def command_visual_structure_review(args: argparse.Namespace) -> int:
         ),
         renderer=JsonCommandRdkitStructureRenderer(render_command, timeout_seconds=args.rdkit_timeout),
         reviewer=reviewer,
-    ).run(context=context, dependencies={}, input_fingerprint="".join(sha256_file(path) for path in source_paths.values()))
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "visual_structure_review.json", result.to_dict())
+    )
+    result = run_external_stage(context=context, module=module, explicit_inputs=source_paths)
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "outputs": result.artifact["data"]["outputs"], "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -904,7 +870,7 @@ def command_reaction_graph(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("reaction-graph-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = ReactionGraphBuilder(
+    module = ReactionGraphBuilder(
         ReactionGraphSettings(
             validated_structures_path=source_paths["--validated-structures"],
             validated_reactions_path=source_paths["--validated-reactions"],
@@ -918,11 +884,8 @@ def command_reaction_graph(args: argparse.Namespace) -> int:
             resume=not args.no_resume,
             force=args.force,
         )
-    ).run(context=context, dependencies={}, input_fingerprint="".join(sha256_file(path) for path in source_paths.values()))
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "reaction_graph.json", result.to_dict())
+    )
+    result = run_external_stage(context=context, module=module, explicit_inputs=source_paths, force=args.force)
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "outputs": result.artifact["data"]["outputs"], "graph_status": result.artifact["data"]["graph_status"], "status_summary": result.artifact["data"]["status_summary"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -940,7 +903,7 @@ def command_aho_export(args: argparse.Namespace) -> int:
     config = load_config(args.config.resolve())
     run_id = args.run_id or datetime.now(UTC).strftime("aho-export-%Y%m%dT%H%M%SZ")
     context = RunContext(run_id=run_id, run_dir=(args.output_root / run_id).resolve(), config=config)
-    result = AhoCsvExporter(
+    module = AhoCsvExporter(
         AhoExportSettings(
             reaction_graph_path=paths["--reaction-graph"],
             graph_build_report_path=paths["--graph-build-report"],
@@ -952,11 +915,8 @@ def command_aho_export(args: argparse.Namespace) -> int:
             resume=not args.no_resume,
             force=args.force,
         )
-    ).run(context=context, dependencies={}, input_fingerprint="".join(sha256_file(path) for path in paths.values()))
-    context.prepare()
-    from chem_workflow.io import atomic_write_json
-
-    atomic_write_json(context.checkpoint_dir / "aho_csv_export.json", result.to_dict())
+    )
+    result = run_external_stage(context=context, module=module, explicit_inputs=paths, force=args.force)
     print(json.dumps({"run_id": run_id, "run_dir": str(context.run_dir), "status": result.status.value, "outputs": result.artifact["data"]["outputs"], "report": result.artifact["data"]["report"], "issues": result.artifact["issues"]}, ensure_ascii=False, indent=2))
     return 1 if result.status in {ModuleStatus.FAILED, ModuleStatus.BLOCKED_DEPENDENCY} else 0
 
@@ -1032,6 +992,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return command_mock_run(args)
     if args.command == "show-stages":
         return command_show_stages()
+    if args.command == "cache-plan":
+        return command_cache_plan(args)
     if args.command == "run-stage":
         return command_run_stage(args)
     if args.command == "validate-artifact":

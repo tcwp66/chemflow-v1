@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +10,12 @@ class RunContext:
     run_id: str
     run_dir: Path
     config: dict[str, Any]
+    # Source/model identities are explicit inputs to the cache contract.  They
+    # are supplied by a real runner; mock tests may leave them empty.
+    source_inputs: dict[str, Any] = field(default_factory=dict)
+    runtime_fingerprints: dict[str, Any] = field(default_factory=dict)
+    project_root: Path | None = None
+    cache_policy_path: Path | None = None
 
     @property
     def checkpoint_dir(self) -> Path:

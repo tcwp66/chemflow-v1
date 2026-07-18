@@ -1,0 +1,76 @@
+cache_policy:
+  version: global-cache-1.0.0
+  required_change_keys:
+    - pdf
+    - mineru_layout
+    - selected_crop
+    - arbitrated_smiles
+    - visual_review
+    - conditions
+    - csv_format_config
+  enforcement_paths: [pipeline, single_stage, external_stage]
+  stages:
+    document_parser:
+      config_paths: [project.schema_version, document_parser]
+      resources: [config/mineru_document_parser.yaml]
+      runtime_keys: [mineru]
+    semantic_parser:
+      config_paths: [project.schema_version, semantic_parser]
+      resources: [config/openchemie_text.yaml, config/chemical_lexicons.yaml, config/symbol_definitions.yaml]
+      runtime_keys: [openchemie, chemner, chemrxnextractor]
+    topology_parser:
+      config_paths: [project.schema_version, topology_parser]
+      resources: [config/openchemie_topology.yaml]
+      runtime_keys: [openchemie, rxnscribe]
+    multimodal_mapper:
+      config_paths: [project.schema_version, multimodal_mapper]
+      resources: []
+      runtime_keys: []
+    structure_segmenter:
+      config_paths: [project.schema_version, structure_segmenter]
+      resources: [config/decimer_segmentation.yaml]
+      runtime_keys: [decimer_segmentation]
+    crop_qc:
+      config_paths: [project.schema_version, crop_qc, thresholds]
+      resources: [config/thresholds.yaml]
+      runtime_keys: []
+    ocsr:
+      config_paths: [project.schema_version, ocsr]
+      resources: [config/ocsr.yaml]
+      runtime_keys: [molscribe, decimer_image_transformer]
+    symbol_observer:
+      config_paths: [project.schema_version, symbol_observer]
+      resources: [config/symbol_definitions.yaml]
+      runtime_keys: [ocr]
+    symbol_definition_resolver:
+      config_paths: [project.schema_version, symbol_definitions]
+      resources: [config/symbol_definitions.yaml, config/chemical_lexicons.yaml]
+      runtime_keys: []
+    structure_resolver:
+      config_paths: [project.schema_version, structure_arbitration]
+      resources: [config/structure_arbitration.yaml, config/symbol_definitions.yaml, config/entity_registry.yaml]
+      runtime_keys: [rdkit]
+    validator:
+      config_paths: [project.schema_version, rdkit_validation]
+      resources: [config/rdkit_validation.yaml]
+      runtime_keys: [rdkit]
+    visual_structure_reviewer:
+      config_paths: [project.schema_version, visual_structure_review]
+      resources: [config/release_policy.yaml]
+      runtime_keys: [rdkit, codex_multimodal_reviewer]
+    reaction_graph:
+      config_paths: [project.schema_version]
+      resources: [config/release_policy.yaml, config/entity_registry.yaml]
+      runtime_keys: []
+    exporter:
+      config_paths: [project.schema_version, export, aho_export]
+      resources: [config/output_schema.yaml]
+      runtime_keys: []
+  change_sources:
+    pdf: [document_parser]
+    mineru_layout: [semantic_parser, topology_parser]
+    selected_crop: [ocsr]
+    arbitrated_smiles: [validator]
+    visual_review: [reaction_graph]
+    conditions: [reaction_graph]
+    csv_format_config: [exporter]

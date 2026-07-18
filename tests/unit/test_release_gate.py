@@ -51,5 +51,5 @@ def test_readiness_is_fail_closed_without_full_real_artifact_set(tmp_path: Path)
     assert result["report"]["ready_for_real_test"] is False
     assert "PIPELINE_INCOMPLETE:NO_REAL_ARTIFACT_SET" in result["report"]["blocking_issues"]
     assert result["cache"]["matrix_pass"] is True
-    assert result["cache"]["pass"] is False
-    assert CACHE_INVALIDATION_MATRIX["csv_format_config"] == ["aho_csv"]
+    assert result["cache"]["pass"] is True
+    assert CACHE_INVALIDATION_MATRIX["csv_format_config"] == ["exporter"]

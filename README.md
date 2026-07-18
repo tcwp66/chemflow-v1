@@ -412,6 +412,27 @@ python -m chem_workflow schema-audit `
 Every incompatible record receives `RERUN_DECLARED_PRODUCER`; the audit never
 rewrites, moves, or deletes historical evidence.
 
+## Global cache contract
+
+`config/cache_policy.yaml` is the only declaration of cache-relevant inputs.
+Each replay fingerprint includes the current source evidence hash, upstream
+artifact hashes, stage code identity, the stage-scoped configuration projection,
+controlled resource hashes, and declared model/runtime fingerprints. A changed
+fingerprint retains the older checkpoint for audit but prohibits replay.
+
+The identical contract is enforced by Pipeline, `run-stage`, and every
+standalone module CLI. Standalone executions save the decision at
+`artifacts/cache/<stage>.json`; Pipeline decisions are recorded in
+`manifest.json`.
+
+```powershell
+python -m chem_workflow cache-plan --change pdf
+python -m chem_workflow cache-plan --change csv_format_config
+```
+
+The first invalidates the complete downstream workflow. The second invalidates
+only `exporter`; it cannot cause unnecessary MinerU, OCSR, or RDKit reruns.
+
 `fixtures/golden/` contains the formal benchmark format and reserved cases for
 scope, routes, crop pollution, dual-OCSR disagreements, Markush/open
 fragments, salts, metal complexes, tetrahedral/E-Z/axial stereo, and MCS

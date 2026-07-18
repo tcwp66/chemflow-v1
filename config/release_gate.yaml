@@ -1,6 +1,7 @@
 release_gate:
   policy_path: config/release_policy.yaml
   schema_freeze_path: config/schema_freeze.yaml
+  cache_policy_path: config/cache_policy.yaml
   entity_registry_config: config/entity_registry.yaml
   minimum_free_disk_gb: 5
   minimum_memory_gb: 8
@@ -47,6 +48,7 @@ release_gate:
     - config/symbol_definitions.yaml
     - config/entity_registry.yaml
     - config/release_policy.yaml
+    - config/cache_policy.yaml
   controlled_resources:
     - path: config/chemical_lexicons.yaml
       required_keys: [metals, ligands, solvents, additives]
