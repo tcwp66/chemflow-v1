@@ -1019,7 +1019,26 @@ def command_test_readiness(args: argparse.Namespace) -> int:
     destination = (args.output_root / run_id / "artifacts" / "release_gate").resolve()
     result = ReleaseReadinessRunner(args.config, args.input, args.output_root, _parse_artifact_bindings(args.artifact)).write(destination)
     report = result["report"]
-    print(json.dumps({"run_id": run_id, "ready_for_real_test": report["ready_for_real_test"], "outputs": {"test_readiness_report": str(destination / "test_readiness_report.json"), "environment_manifest": str(destination / "environment_manifest.json"), "cache_invalidation_report": str(destination / "cache_invalidation_report.json")}, "blocking_issues": report["blocking_issues"]}, ensure_ascii=False, indent=2))
+    print(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "preflight_pass": report["preflight_pass"],
+                "minimum_golden_fixtures_ready": report["minimum_golden_fixtures_ready"],
+                "ready_for_single_reaction_smoke_test": report["ready_for_single_reaction_smoke_test"],
+                "ready_for_full_paper_test": report["ready_for_full_paper_test"],
+                "ready_for_real_test": report["ready_for_real_test"],
+                "outputs": {
+                    "test_readiness_report": str(destination / "test_readiness_report.json"),
+                    "environment_manifest": str(destination / "environment_manifest.json"),
+                    "cache_invalidation_report": str(destination / "cache_invalidation_report.json"),
+                },
+                "blocking_issues": report["blocking_issues"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
     return 0 if report["ready_for_real_test"] else 1
 
 
