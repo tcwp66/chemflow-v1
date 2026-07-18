@@ -1,0 +1,15 @@
+fixture_evidence_version: "1.0.0"
+kind: SYNTHETIC_REGRESSION_REFERENCE
+coordinate_system: figure_pixels_1000x800
+page: 1
+statement: "The target structure crop intersects a reaction arrow and the textual yield 98%; it is intentionally not OCSR-eligible."
+objects:
+  - {object_id: obj-contaminated, label: 2a, role: REACTANT, bbox: [100, 250, 420, 540], crop_bbox: [80, 220, 510, 570]}
+contaminants:
+  - {kind: REACTION_ARROW, bbox: [370, 320, 520, 390]}
+  - {kind: YIELD_TEXT, text: "98%", bbox: [430, 240, 500, 280]}
+reaction:
+  reaction_id: fixture-contaminated-001
+  direction: LEFT_TO_RIGHT
+  reactant_object_ids: [obj-contaminated]
+  product_object_ids: []

@@ -1,10 +1,31 @@
 fixture_id: contaminated_crop
-placeholder: true
-input_evidence: {source_files: [], sha256: [], pages: []}
-expected_structure_boxes: []
-expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_PARTIAL}
-expected_smiles_or_status: [{status: REVIEW_REQUIRED}]
-expected_stereo_status: [{status: NOT_EVALUATED}]
-expected_conditions: {}
-expected_module_statuses: {crop_qc: SEGMENT_CONTAMINATED}
-release_decision: AI_REVIEW_REQUIRED
+placeholder: false
+curation_status: SYNTHETIC_REGRESSION_REFERENCE
+scope: single_reaction_smoke
+input_evidence:
+  source_files: [evidence.yaml]
+  sha256: [9fdcc551e4f906ba6add7f01ef023a38a5dbdacef114336e9f46cad0be2289ff]
+  pages: [1]
+expected_structure_boxes:
+  - {object_id: obj-contaminated, figure_id: fixture-scheme-1, page: 1, bbox: [100, 250, 420, 540], reaction_role: REACTANT}
+expected_reaction:
+  reaction_id: fixture-contaminated-001
+  reactant_object_ids: [obj-contaminated]
+  product_object_ids: []
+  direction: LEFT_TO_RIGHT
+  topology_status: TOPOLOGY_PARTIAL
+  evidence_refs: [fixture:contaminated_crop:evidence:reaction]
+expected_smiles_or_status:
+  - {structure_id: fixture-contaminated, compound_label: 2a, smiles: null, status: OCSR_WITHHELD_BY_CROP_GATE, reason: ARROW_AND_YIELD_CONTAMINATION, evidence_refs: [fixture:contaminated_crop:evidence:crop]}
+expected_stereo_status:
+  - {structure_id: fixture-contaminated, status: NOT_EVALUATED, evidence_refs: [fixture:contaminated_crop:evidence:crop]}
+expected_conditions:
+  status: {value: null, status: NOT_EVALUATED, evidence_refs: [fixture:contaminated_crop:evidence:crop]}
+expected_module_statuses:
+  crop_qc: SEGMENT_CONTAMINATED
+  ocsr: SKIPPED_CROP_GATE
+  structure_resolver: REVIEW_REQUIRED
+release_decision: BLOCKED_FROM_RELEASE
+expected_review_route: AI_REVIEW_THEN_RECROP_QC
+evidence_refs: [fixture:contaminated_crop:evidence]
+review_notes: The fixture tests that a bad crop is withheld before either OCSR engine is invoked.

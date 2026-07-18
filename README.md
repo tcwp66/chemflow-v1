@@ -477,8 +477,13 @@ only `exporter`; it cannot cause unnecessary MinerU, OCSR, or RDKit reruns.
 `fixtures/golden/` contains the formal benchmark format and reserved cases for
 scope, routes, crop pollution, dual-OCSR disagreements, Markush/open
 fragments, salts, metal complexes, tetrahedral/E-Z/axial stereo, and MCS
-ambiguity. Placeholders intentionally keep `ready_for_real_test=false` until
-they contain manually adjudicated evidence and hashes.
+ambiguity. Five evidence-hashed synthetic regression references provide the
+minimum single-reaction smoke-test coverage: a clean reaction, contaminated
+crop, dual-OCSR conflict, tetrahedral stereo, and generic R-group. They set
+`minimum_golden_fixtures_ready=true` when their evidence hashes match, but they
+are explicitly not paper-derived ground truth. The remaining placeholders keep
+`ready_for_full_paper_test=false` and `ready_for_real_test=false` until they
+contain manually adjudicated source evidence and hashes.
 
 ## DOI-bound ligand and catalyst registry
 

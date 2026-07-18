@@ -49,7 +49,21 @@ def test_readiness_is_fail_closed_without_full_real_artifact_set(tmp_path: Path)
     input_path.write_bytes(b"%PDF-test")
     result = ReleaseReadinessRunner(_config(tmp_path), input_path, tmp_path / "out").write(tmp_path / "result")
     assert result["report"]["ready_for_real_test"] is False
+    assert result["report"]["minimum_golden_fixtures_ready"] is True
+    assert result["report"]["ready_for_full_paper_test"] is False
     assert "PIPELINE_INCOMPLETE:NO_REAL_ARTIFACT_SET" in result["report"]["blocking_issues"]
     assert result["cache"]["matrix_pass"] is True
     assert result["cache"]["pass"] is True
     assert CACHE_INVALIDATION_MATRIX["csv_format_config"] == ["exporter"]
+
+
+def test_minimum_synthetic_golden_fixtures_are_evidence_hashed_but_full_suite_remains_blocked(tmp_path: Path):
+    input_path = tmp_path / "paper.pdf"
+    input_path.write_bytes(b"%PDF-test")
+    runner = ReleaseReadinessRunner(_config(tmp_path), input_path, tmp_path / "out")
+    fixtures = runner._fixture_report()
+    by_name = {row["fixture"]: row for row in fixtures["fixtures"]}
+    assert fixtures["minimum_ready"] is True
+    assert fixtures["full_ready"] is False
+    for name in {"clean_single_reaction", "contaminated_crop", "dual_ocsr_conflict", "tetrahedral_stereo", "generic_r_group"}:
+        assert by_name[name]["passed"] is True, by_name[name]["reasons"]

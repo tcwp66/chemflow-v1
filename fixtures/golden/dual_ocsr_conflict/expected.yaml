@@ -1,10 +1,32 @@
 fixture_id: dual_ocsr_conflict
-placeholder: true
-input_evidence: {source_files: [], sha256: [], pages: []}
-expected_structure_boxes: []
-expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_CONFIRMED}
-expected_smiles_or_status: [{status: RAW_OUTPUT_DIFFERENT}]
-expected_stereo_status: [{status: REVIEW_REQUIRED}]
-expected_conditions: {}
-expected_module_statuses: {ocsr: RAW_OUTPUT_DIFFERENT}
-release_decision: AI_REVIEW_REQUIRED
+placeholder: false
+curation_status: SYNTHETIC_REGRESSION_REFERENCE
+scope: single_reaction_smoke
+input_evidence:
+  source_files: [evidence.yaml]
+  sha256: [92a4bb12990708f9ca3610b1b37f992b24bea18f69b770607e5c3efeb43131d8]
+  pages: [1]
+expected_structure_boxes:
+  - {object_id: obj-conflict, figure_id: fixture-scheme-1, page: 1, bbox: [100, 100, 400, 400], reaction_role: PRODUCT}
+expected_reaction:
+  reaction_id: fixture-ocsr-conflict-001
+  reactant_object_ids: []
+  product_object_ids: [obj-conflict]
+  direction: LEFT_TO_RIGHT
+  topology_status: TOPOLOGY_PARTIAL
+  evidence_refs: [fixture:dual_ocsr_conflict:evidence:reaction]
+expected_smiles_or_status:
+  - {structure_id: fixture-conflict, compound_label: 4a, smiles: null, status: DUAL_OCSR_CONFLICT, archived_raw_candidates: ["C=CC", "CCC"], evidence_refs: [fixture:dual_ocsr_conflict:evidence:ocsr]}
+expected_stereo_status:
+  - {structure_id: fixture-conflict, status: NOT_EVALUATED, evidence_refs: [fixture:dual_ocsr_conflict:evidence:ocsr]}
+expected_conditions:
+  status: {value: null, status: NOT_APPLICABLE, evidence_refs: [fixture:dual_ocsr_conflict:evidence]}
+expected_module_statuses:
+  crop_qc: CROP_PASS
+  ocsr: RAW_OUTPUT_DIFFERENT
+  structure_resolver: DUAL_OCSR_CONFLICT
+  visual_structure_review: NOT_INVOKED
+release_decision: BLOCKED_FROM_RELEASE
+expected_review_route: AI_REVIEW_REQUIRED
+evidence_refs: [fixture:dual_ocsr_conflict:evidence]
+review_notes: Raw strings are archived conflict evidence, not a selected or formal SMILES.

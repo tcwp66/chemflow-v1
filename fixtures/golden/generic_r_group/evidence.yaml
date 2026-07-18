@@ -1,0 +1,15 @@
+fixture_evidence_version: "1.0.0"
+kind: SYNTHETIC_REGRESSION_REFERENCE
+coordinate_system: figure_pixels_1000x800
+page: 1
+statement: "The structure is a generic scaffold bearing Ar and R placeholders; no where-clause, R-group table, caption, or SI definition is supplied."
+objects:
+  - {object_id: obj-markush, label: 6a, role: REACTANT, bbox: [200, 250, 700, 550], symbols: [Ar, R]}
+symbols:
+  - {symbol: Ar, role: R_GROUP_PLACEHOLDER, definition_status: DEFINITION_NOT_FOUND}
+  - {symbol: R, role: R_GROUP_PLACEHOLDER, definition_status: DEFINITION_NOT_FOUND}
+reaction:
+  reaction_id: fixture-markush-001
+  direction: LEFT_TO_RIGHT
+  reactant_object_ids: [obj-markush]
+  product_object_ids: []

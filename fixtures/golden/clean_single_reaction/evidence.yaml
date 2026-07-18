@@ -1,0 +1,15 @@
+fixture_evidence_version: "1.0.0"
+kind: SYNTHETIC_REGRESSION_REFERENCE
+coordinate_system: figure_pixels_1000x800
+page: 1
+statement: "A single explicit hydrogenation is drawn from 2a (propene) to 3a (propane)."
+objects:
+  - {object_id: obj-2a, label: 2a, role: REACTANT, bbox: [100, 260, 330, 510], structure_claim: "C=CC"}
+  - {object_id: obj-3a, label: 3a, role: PRODUCT, bbox: [650, 260, 880, 510], structure_claim: "CCC"}
+reaction:
+  reaction_id: fixture-hydrogenation-001
+  direction: LEFT_TO_RIGHT
+  reaction_type: hydrogenation
+  reactant_object_ids: [obj-2a]
+  product_object_ids: [obj-3a]
+conditions: {gas: H2, pressure_atm: 1, temperature_c: 25}

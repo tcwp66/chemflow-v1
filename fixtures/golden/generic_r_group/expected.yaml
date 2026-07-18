@@ -1,10 +1,32 @@
 fixture_id: generic_r_group
-placeholder: true
-input_evidence: {source_files: [], sha256: [], pages: []}
-expected_structure_boxes: []
-expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_PARTIAL}
-expected_smiles_or_status: [{status: NO_DEFINITE_STRUCTURE}]
-expected_stereo_status: [{status: NOT_APPLICABLE}]
-expected_conditions: {}
-expected_module_statuses: {symbol_definitions: DEFINITION_NOT_FOUND}
+placeholder: false
+curation_status: SYNTHETIC_REGRESSION_REFERENCE
+scope: single_reaction_smoke
+input_evidence:
+  source_files: [evidence.yaml]
+  sha256: [9b3e437e9c940e9b9dd508995af07a0d21595d6bd50d970f45b1d6a521984ac7]
+  pages: [1]
+expected_structure_boxes:
+  - {object_id: obj-markush, figure_id: fixture-scheme-1, page: 1, bbox: [200, 250, 700, 550], reaction_role: REACTANT}
+expected_reaction:
+  reaction_id: fixture-markush-001
+  reactant_object_ids: [obj-markush]
+  product_object_ids: []
+  direction: LEFT_TO_RIGHT
+  topology_status: TOPOLOGY_PARTIAL
+  evidence_refs: [fixture:generic_r_group:evidence:reaction]
+expected_smiles_or_status:
+  - {structure_id: fixture-markush, compound_label: 6a, smiles: null, status: NO_DEFINITE_STRUCTURE, reason: UNDEFINED_AR_AND_R, evidence_refs: [fixture:generic_r_group:evidence:symbols]}
+expected_stereo_status:
+  - {structure_id: fixture-markush, status: NOT_APPLICABLE, evidence_refs: [fixture:generic_r_group:evidence:symbols]}
+expected_conditions:
+  status: {value: null, status: NOT_APPLICABLE, evidence_refs: [fixture:generic_r_group:evidence]}
+expected_module_statuses:
+  crop_qc: GENERIC_SCAFFOLD
+  symbol_definitions: DEFINITION_NOT_FOUND
+  ocsr: SKIPPED_CROP_GATE
+  structure_resolver: NO_DEFINITE_STRUCTURE
 release_decision: BLOCKED_FROM_RELEASE
+expected_review_route: HUMAN_REVIEW_REQUIRED
+evidence_refs: [fixture:generic_r_group:evidence]
+review_notes: Undefined Ar and R must never be default-expanded to phenyl or a complete molecular graph.

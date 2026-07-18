@@ -1,9 +1,11 @@
 fixture_id: example_id
 placeholder: true
+curation_status: MANUALLY_ADJUDICATED|SYNTHETIC_REGRESSION_REFERENCE
+scope: unit|single_reaction_smoke|real_paper_benchmark
 input_evidence:
-  source_files: []
-  sha256: []
-  pages: []
+  source_files: [evidence.yaml]
+  sha256: ["sha256 of each listed evidence file"]
+  pages: [1]
 expected_structure_boxes: []
 expected_reaction:
   reactant_object_ids: []
@@ -14,4 +16,9 @@ expected_stereo_status: []
 expected_conditions: {}
 expected_module_statuses: {}
 release_decision: HUMAN_REVIEW_REQUIRED
-review_notes: Fill only from manually adjudicated paper evidence.
+expected_review_route: HUMAN_REVIEW_REQUIRED
+evidence_refs: []
+review_notes: >-
+  Every expected structure claim must point to fixture evidence. Synthetic
+  regression references are useful for engineering tests but are never
+  real-paper ground truth or authority for formal CSV delivery.

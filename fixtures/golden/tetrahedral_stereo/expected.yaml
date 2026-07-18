@@ -1,10 +1,31 @@
 fixture_id: tetrahedral_stereo
-placeholder: true
-input_evidence: {source_files: [], sha256: [], pages: []}
-expected_structure_boxes: []
-expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_CONFIRMED}
-expected_smiles_or_status: []
-expected_stereo_status: [{status: STEREO_VALID}]
-expected_conditions: {}
-expected_module_statuses: {visual_structure_review: VISUAL_STEREO_PASS}
+placeholder: false
+curation_status: SYNTHETIC_REGRESSION_REFERENCE
+scope: single_reaction_smoke
+input_evidence:
+  source_files: [evidence.yaml]
+  sha256: [a089a83c516c164e82be727632fdbabf9dbdd8a874f27752072c4f0eeedd8fce]
+  pages: [1]
+expected_structure_boxes:
+  - {object_id: obj-stereo, figure_id: fixture-scheme-1, page: 1, bbox: [100, 100, 400, 400], reaction_role: PRODUCT}
+expected_reaction:
+  reaction_id: fixture-stereo-001
+  reactant_object_ids: []
+  product_object_ids: [obj-stereo]
+  direction: LEFT_TO_RIGHT
+  topology_status: TOPOLOGY_PARTIAL
+  evidence_refs: [fixture:tetrahedral_stereo:evidence:reaction]
+expected_smiles_or_status:
+  - {structure_id: fixture-stereo, compound_label: 5a, smiles: "F[C@H](Cl)Br", status: FORMAL_STRUCTURE_EXPECTED, evidence_refs: [fixture:tetrahedral_stereo:evidence:obj-stereo]}
+expected_stereo_status:
+  - {structure_id: fixture-stereo, status: STEREO_VALID, representation: TETRAHEDRAL, evidence_refs: [fixture:tetrahedral_stereo:evidence:stereo]}
+expected_conditions:
+  status: {value: null, status: NOT_APPLICABLE, evidence_refs: [fixture:tetrahedral_stereo:evidence]}
+expected_module_statuses:
+  crop_qc: CROP_PASS
+  validator: RDKIT_STEREO_PASS
+  visual_structure_review: VISUAL_REVIEW_PASS
 release_decision: AUTO_RELEASE
+expected_review_route: AUTO_RELEASE
+evidence_refs: [fixture:tetrahedral_stereo:evidence]
+review_notes: The fixture must fail if the wedge/hash evidence is removed or visual stereo confirmation is absent.

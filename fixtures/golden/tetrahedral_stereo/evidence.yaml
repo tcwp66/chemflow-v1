@@ -1,0 +1,15 @@
+fixture_evidence_version: "1.0.0"
+kind: SYNTHETIC_REGRESSION_REFERENCE
+coordinate_system: crop_pixels_500x500
+page: 1
+statement: "A tetrahedral carbon has an explicit wedge/hash drawing and is manually labelled as the isomer F[C@H](Cl)Br."
+objects:
+  - {object_id: obj-stereo, label: 5a, role: PRODUCT, bbox: [100, 100, 400, 400], structure_claim: "F[C@H](Cl)Br"}
+stereo_evidence:
+  - {kind: WEDGE_BOND, from: C, to: F}
+  - {kind: HASH_BOND, from: C, to: Br}
+reaction:
+  reaction_id: fixture-stereo-001
+  direction: LEFT_TO_RIGHT
+  reactant_object_ids: []
+  product_object_ids: [obj-stereo]

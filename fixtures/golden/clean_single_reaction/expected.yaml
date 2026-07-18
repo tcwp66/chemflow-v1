@@ -1,10 +1,38 @@
 fixture_id: clean_single_reaction
-placeholder: true
-input_evidence: {source_files: [], sha256: [], pages: []}
-expected_structure_boxes: []
-expected_reaction: {reactant_object_ids: [], product_object_ids: [], topology_status: TOPOLOGY_CONFIRMED}
-expected_smiles_or_status: []
-expected_stereo_status: []
-expected_conditions: {}
-expected_module_statuses: {crop_qc: CROP_PASS, ocsr: DUAL_CANDIDATES_AVAILABLE}
+placeholder: false
+curation_status: SYNTHETIC_REGRESSION_REFERENCE
+scope: single_reaction_smoke
+input_evidence:
+  source_files: [evidence.yaml]
+  sha256: [46855e82c5a4feafc7419c29cd1c1032483100020b5409e61b28f5494f4bacf2]
+  pages: [1]
+expected_structure_boxes:
+  - {object_id: obj-2a, figure_id: fixture-scheme-1, page: 1, bbox: [100, 260, 330, 510], reaction_role: REACTANT}
+  - {object_id: obj-3a, figure_id: fixture-scheme-1, page: 1, bbox: [650, 260, 880, 510], reaction_role: PRODUCT}
+expected_reaction:
+  reaction_id: fixture-hydrogenation-001
+  reactant_object_ids: [obj-2a]
+  product_object_ids: [obj-3a]
+  direction: LEFT_TO_RIGHT
+  topology_status: TOPOLOGY_CONFIRMED
+  reaction_type: hydrogenation
+  evidence_refs: [fixture:clean_single_reaction:evidence:reaction]
+expected_smiles_or_status:
+  - {structure_id: fixture-2a, compound_label: 2a, smiles: "C=CC", status: FORMAL_STRUCTURE_EXPECTED, evidence_refs: [fixture:clean_single_reaction:evidence:obj-2a]}
+  - {structure_id: fixture-3a, compound_label: 3a, smiles: "CCC", status: FORMAL_STRUCTURE_EXPECTED, evidence_refs: [fixture:clean_single_reaction:evidence:obj-3a]}
+expected_stereo_status:
+  - {structure_id: fixture-2a, status: STEREO_NOT_APPLICABLE, evidence_refs: [fixture:clean_single_reaction:evidence:obj-2a]}
+  - {structure_id: fixture-3a, status: STEREO_NOT_APPLICABLE, evidence_refs: [fixture:clean_single_reaction:evidence:obj-3a]}
+expected_conditions:
+  pressure_atm: {value: 1, status: EXPLICIT, evidence_refs: [fixture:clean_single_reaction:evidence:conditions]}
+  temperature_c: {value: 25, status: EXPLICIT, evidence_refs: [fixture:clean_single_reaction:evidence:conditions]}
+expected_module_statuses:
+  crop_qc: CROP_PASS
+  ocsr: DUAL_CANDIDATES_AVAILABLE
+  validator: RDKIT_CONNECTIVITY_PASS
+  visual_structure_review: VISUAL_REVIEW_PASS
+  reaction_graph: READY_FOR_EXPORT
 release_decision: AUTO_RELEASE
+expected_review_route: AUTO_RELEASE
+evidence_refs: [fixture:clean_single_reaction:evidence]
+review_notes: Synthetic propene-to-propane reference for deterministic single-reaction smoke checks only.

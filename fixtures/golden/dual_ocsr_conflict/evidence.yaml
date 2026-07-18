@@ -1,0 +1,15 @@
+fixture_evidence_version: "1.0.0"
+kind: SYNTHETIC_REGRESSION_REFERENCE
+coordinate_system: crop_pixels_500x500
+page: 1
+statement: "One clean single structure is supplied with two archived raw OCSR strings that disagree; no candidate is selected in this fixture."
+objects:
+  - {object_id: obj-conflict, label: 4a, role: PRODUCT, bbox: [100, 100, 400, 400]}
+ocsr_observations:
+  - {model_alias: Candidate_A, raw_smiles: "C=CC"}
+  - {model_alias: Candidate_B, raw_smiles: "CCC"}
+reaction:
+  reaction_id: fixture-ocsr-conflict-001
+  direction: LEFT_TO_RIGHT
+  reactant_object_ids: []
+  product_object_ids: [obj-conflict]
