@@ -31,6 +31,7 @@ class MockMultimodalMapper(MultimodalMapperModule):
                         "mapping_evidence": [evidence_id],
                         "confidence": 1.0,
                         "status": "MULTIMODAL_CONFIRMED",
+                        "label_status": "LABEL_PRESENT",
                     },
                     {
                         "figure_object_id": "structure-B",
@@ -40,6 +41,7 @@ class MockMultimodalMapper(MultimodalMapperModule):
                         "mapping_evidence": [evidence_id],
                         "confidence": 1.0,
                         "status": "MULTIMODAL_CONFIRMED",
+                        "label_status": "LABEL_PRESENT",
                     },
                 ],
                 "provisional_reactions": [
@@ -57,6 +59,7 @@ class MockMultimodalMapper(MultimodalMapperModule):
                                 "mapping_evidence": [evidence_id],
                                 "confidence": 1.0,
                                 "status": "MULTIMODAL_CONFIRMED",
+                                "label_status": "LABEL_PRESENT",
                             }
                         ],
                         "product_bindings": [
@@ -68,6 +71,7 @@ class MockMultimodalMapper(MultimodalMapperModule):
                                 "mapping_evidence": [evidence_id],
                                 "confidence": 1.0,
                                 "status": "MULTIMODAL_CONFIRMED",
+                                "label_status": "LABEL_PRESENT",
                             }
                         ],
                         "conditions": {},

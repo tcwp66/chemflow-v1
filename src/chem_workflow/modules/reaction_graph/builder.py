@@ -5,23 +5,29 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+import re
 from typing import Any
 
+from chem_workflow.config import load_config
 from chem_workflow.interfaces.base_module import ModuleExecution
 from chem_workflow.io import atomic_write_json, load_json, sha256_file, sha256_value
+from chem_workflow.modules.entity_registry import EntityRegistry
 from chem_workflow.modules.reaction_graph.conditions import build_condition_bundle
 from chem_workflow.modules.reaction_graph.contract import ReactionGraphModule
 from chem_workflow.modules.reaction_graph.identity import build_compound_identity_registry
 from chem_workflow.modules.reaction_graph.integrity import validate_graph_integrity
 from chem_workflow.modules.reaction_graph.participant import bind_reaction_participants
 from chem_workflow.modules.reaction_graph.routes import build_routes
+from chem_workflow.modules.reaction_instances_v2.preflight import CONTRACT_MISMATCH, validate_v2_artifact
+from chem_workflow.schemas.scope_instances_v2 import REACTION_INSTANCES_V2_SCHEMA_NAME
 from chem_workflow.statuses.common import ModuleStatus
 
 
-GRAPH_BUILDER_VERSION = "reaction-graph-builder-1.0.0"
+GRAPH_BUILDER_VERSION = "reaction-graph-builder-1.3.1"
 _RESOLVED_SYMBOL_STATUSES = {"RESOLVED", "RESOLVED_FROM_TEXT"}
 _ALLOWED_VISUAL_STATUS = {"VISUAL_REVIEW_PASS", "VISUAL_CONNECTIVITY_MATCH"}
 _SCOPE_VALUES = {"TARGET_REACTION", "SUBSTRATE_SCOPE", "OPTIMIZATION", "SYNTHETIC_STEP", "CONTROL_EXPERIMENT", "MECHANISTIC", "CATALYTIC_CYCLE", "UNKNOWN"}
+_DOI_PATTERN = re.compile(r"\b10\.\d{4,9}/[^\s\"<>]+", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -33,7 +39,21 @@ class ReactionGraphSettings:
     reaction_topology_path: Path
     multimodal_mapping_path: Path
     chemical_semantics_path: Path
+    # This is an explicit public artifact input, not a dereference of the
+    # semantic artifact's historical source path.  It lets AHO metadata retain
+    # a DOI that is actually present in the normalized paper text.
+    document_layout_path: Path | None = None
+    # The formal CLI requires this artifact.  Keeping the field optional in
+    # the Python API preserves read-only compatibility with historical tests,
+    # while a supplied pool becomes an additional hard graph gate.
+    confirmed_structure_pool_path: Path | None = None
+    stereo_evidence_path: Path | None = None
     symbol_definitions_path: Path | None = None
+    reaction_instances_path: Path | None = None
+    # A controlled registry is optional at the library boundary.  The CLI
+    # supplies the project registry so that all production graph runs record
+    # its resources in their fingerprint and provenance.
+    entity_registry_config_path: Path | None = None
     reaction_ids: tuple[str, ...] = ()
     resume: bool = True
     force: bool = False
@@ -57,6 +77,47 @@ def _safe(value: str) -> str:
     return "".join(char if char.isalnum() or char in {"-", "_", ":"} else "_" for char in value)
 
 
+def _controlled_entity_registry(config_path: Path) -> tuple[EntityRegistry, dict[str, Path]]:
+    """Load only explicitly configured, DOI-bound external structures.
+
+    The registry is a controlled resource rather than a public artifact, so
+    it is never passed through ``_data``.  Every component is nevertheless
+    included in the graph fingerprint/provenance.  A malformed registry
+    stops the graph build; a missing *binding* does not, because that name is
+    safely represented as text-only evidence downstream.
+    """
+    resolved_config = config_path.resolve()
+    if not resolved_config.is_file():
+        raise FileNotFoundError(f"entity_registry_config does not exist: {resolved_config}")
+    config = load_config(resolved_config).get("entity_registry")
+    if not isinstance(config, dict):
+        raise ValueError("ENTITY_REGISTRY_CONFIG_SECTION_MISSING")
+    root = resolved_config.parents[1]
+    try:
+        entity_paths = [
+            (root / str(config[key])).resolve()
+            for key in ("ligand_registry", "catalyst_registry", "condition_registry")
+        ]
+        bindings_path = (root / str(config["doi_bindings"])).resolve()
+    except KeyError as exc:
+        raise ValueError(f"ENTITY_REGISTRY_CONFIG_PATH_MISSING:{exc.args[0]}") from exc
+    resources = {
+        "entity_registry_config": resolved_config,
+        "entity_registry_ligands": entity_paths[0],
+        "entity_registry_catalysts": entity_paths[1],
+        "entity_registry_conditions": entity_paths[2],
+        "entity_registry_doi_bindings": bindings_path,
+    }
+    for name, path in resources.items():
+        if not path.is_file():
+            raise FileNotFoundError(f"{name} does not exist: {path}")
+    registry = EntityRegistry(entity_paths, bindings_path)
+    validation = registry.validate()
+    if not validation.valid:
+        raise ValueError(f"ENTITY_REGISTRY_INVALID:{','.join(validation.errors)}")
+    return registry, resources
+
+
 class ReactionGraphBuilder(ReactionGraphModule):
     """Build only a graph; it never fixes upstream structure or text evidence."""
 
@@ -74,15 +135,42 @@ class ReactionGraphBuilder(ReactionGraphModule):
             "multimodal_mapping": self.settings.multimodal_mapping_path.resolve(),
             "chemical_semantics": self.settings.chemical_semantics_path.resolve(),
         }
+        if self.settings.confirmed_structure_pool_path is not None:
+            paths["confirmed_structure_pool"] = self.settings.confirmed_structure_pool_path.resolve()
+        if self.settings.stereo_evidence_path is None:
+            raise ValueError("stereo_evidence_path is required: ReactionGraphBuilder cannot make an independent stereochemistry release decision.")
+        paths["stereo_evidence"] = self.settings.stereo_evidence_path.resolve()
         if self.settings.symbol_definitions_path is not None:
             paths["symbol_definitions"] = self.settings.symbol_definitions_path.resolve()
+        if self.settings.reaction_instances_path is not None:
+            paths["reaction_instances"] = self.settings.reaction_instances_path.resolve()
+        if self.settings.document_layout_path is not None:
+            paths["document_layout"] = self.settings.document_layout_path.resolve()
         for name, path in paths.items():
             if not path.is_file():
                 raise FileNotFoundError(f"{name} public JSON does not exist: {path}")
+        entity_registry: EntityRegistry | None = None
+        registry_paths: dict[str, Path] = {}
+        if self.settings.entity_registry_config_path is not None:
+            entity_registry, registry_paths = _controlled_entity_registry(self.settings.entity_registry_config_path)
+        if "reaction_instances" in paths:
+            preflight = validate_v2_artifact(paths["reaction_instances"], REACTION_INSTANCES_V2_SCHEMA_NAME)
+            if preflight["status"] != "PASS":
+                return ModuleExecution(
+                    status=ModuleStatus.FAILED,
+                    data=self.empty_data(),
+                    issues=[{
+                        "code": CONTRACT_MISMATCH,
+                        "message": "ReactionGraphBuilder accepts Scope reaction instances only through reaction_instances_v2.",
+                        "severity": "ERROR",
+                        "details": preflight,
+                    }],
+                )
         context.prepare()
         artifact_dir = context.artifact_dir / self.stage_id
         cache_path = artifact_dir / "graph_build_checkpoint.json"
-        fingerprint = sha256_value({"inputs": {name: sha256_file(path) for name, path in paths.items()}, "reaction_ids": self.settings.reaction_ids, "version": GRAPH_BUILDER_VERSION})
+        fingerprint_paths = {**paths, **registry_paths}
+        fingerprint = sha256_value({"inputs": {name: sha256_file(path) for name, path in fingerprint_paths.items()}, "reaction_ids": self.settings.reaction_ids, "version": GRAPH_BUILDER_VERSION})
         if self.settings.resume and not self.settings.force and cache_path.is_file():
             cached = load_json(cache_path)
             if isinstance(cached, dict) and cached.get("fingerprint") == fingerprint and isinstance(cached.get("data"), dict):
@@ -94,13 +182,20 @@ class ReactionGraphBuilder(ReactionGraphModule):
         if len(document_ids) != 1:
             raise ValueError("Reaction Graph inputs must share exactly one document_id.")
         document_id = document_ids.pop()
+        document_doi = self._document_doi(source.get("document_layout", {}))
         output_paths = {
             "reaction_graph": artifact_dir / "reaction_graph.json",
             "graph_build_report": artifact_dir / "graph_build_report.json",
             "graph_review_queue": artifact_dir / "graph_review_queue.json",
         }
         records, preregistered_queue = self._structure_records(source)
-        formal = [record for record in records.values() if record["formal_eligible"]]
+        # Supplying the isolated v2 Scope contract selects the formal Scope
+        # entrance.  The legacy validated-reaction branch is then audit input
+        # only: it must not create a second, v1-derived formal graph beside
+        # v2 instances.  This preserves the hard contract boundary while the
+        # raw legacy artifacts remain available for provenance and review.
+        v2_scope_mode = "reaction_instances" in source
+        formal = [] if v2_scope_mode else [record for record in records.values() if record["formal_eligible"]]
         identity = build_compound_identity_registry(formal)
         compound_nodes = list(identity.compound_nodes)
         node_by_structure_id = dict(identity.node_by_structure_id)
@@ -119,7 +214,14 @@ class ReactionGraphBuilder(ReactionGraphModule):
         for item in source["multimodal_mapping"].get("mappings", []):
             if isinstance(item, dict) and isinstance(item.get("figure_object_id"), str):
                 mappings_by_object[str(item["figure_object_id"])].append(item)
-        provisional_by_topology = {str(item["topology_reaction_id"]): item for item in source["multimodal_mapping"].get("provisional_reactions", []) if isinstance(item, dict) and isinstance(item.get("topology_reaction_id"), str)}
+        provisional_by_reaction_id: dict[str, dict[str, Any]] = {}
+        for item in source["multimodal_mapping"].get("provisional_reactions", []):
+            if not isinstance(item, dict):
+                continue
+            if isinstance(item.get("topology_reaction_id"), str):
+                provisional_by_reaction_id[str(item["topology_reaction_id"])] = item
+            if item.get("scene_kind") == "SEMANTIC_SCENE" and isinstance(item.get("provisional_reaction_id"), str):
+                provisional_by_reaction_id[str(item["provisional_reaction_id"])] = item
         events_by_id = {str(item["event_id"]): item for item in source["chemical_semantics"].get("reaction_events", []) if isinstance(item, dict) and isinstance(item.get("event_id"), str)}
         reaction_rows = [item for item in source["validated_reactions"].get("validated_reactions", source["validated_reactions"].get("reactions", [])) if isinstance(item, dict) and isinstance(item.get("reaction_id"), str)]
         if self.settings.reaction_ids:
@@ -127,24 +229,33 @@ class ReactionGraphBuilder(ReactionGraphModule):
             reaction_rows = [item for item in reaction_rows if item["reaction_id"] in requested]
         reaction_candidates: list[dict[str, Any]] = []
         relations = list(identity.relations)
-        for validated_reaction in sorted(reaction_rows, key=lambda item: str(item["reaction_id"])):
-            reaction, local_relations, local_queue, new_placeholders = self._build_reaction(
-                validated_reaction=validated_reaction,
-                records=records,
-                topology=topology_by_reaction.get(str(validated_reaction["reaction_id"])),
-                condition_regions=topology_condition_regions,
-                mappings_by_object=mappings_by_object,
-                provisional=provisional_by_topology.get(str(validated_reaction["reaction_id"])),
-                events_by_id=events_by_id,
-                node_by_structure_id=node_by_structure_id,
-                formal_node_by_label=formal_node_by_label,
-                compound_nodes=compound_nodes,
-                placeholders_by_structure=placeholders_by_structure,
+        if not v2_scope_mode:
+            for validated_reaction in sorted(reaction_rows, key=lambda item: str(item["reaction_id"])):
+                reaction, local_relations, local_queue, new_placeholders = self._build_reaction(
+                    validated_reaction=validated_reaction,
+                    records=records,
+                    topology=topology_by_reaction.get(str(validated_reaction["reaction_id"])),
+                    condition_regions=topology_condition_regions,
+                    mappings_by_object=mappings_by_object,
+                    provisional=provisional_by_reaction_id.get(str(validated_reaction["reaction_id"])),
+                    events_by_id=events_by_id,
+                    node_by_structure_id=node_by_structure_id,
+                    formal_node_by_label=formal_node_by_label,
+                    compound_nodes=compound_nodes,
+                    placeholders_by_structure=placeholders_by_structure,
+                )
+                reaction_candidates.append(reaction)
+                relations.extend(local_relations)
+                review_queue.extend(local_queue)
+                compound_nodes.extend(new_placeholders)
+        if "reaction_instances" in source:
+            extra_nodes, extra_reactions, extra_relations, extra_queue = self._scope_instance_rows(
+                source["reaction_instances"], document_doi=document_doi, entity_registry=entity_registry,
             )
-            reaction_candidates.append(reaction)
-            relations.extend(local_relations)
-            review_queue.extend(local_queue)
-            compound_nodes.extend(new_placeholders)
+            compound_nodes.extend(extra_nodes)
+            reaction_candidates.extend(extra_reactions)
+            relations.extend(extra_relations)
+            review_queue.extend(extra_queue)
         reaction_nodes, relations, duplicate_count = self._merge_duplicate_events(reaction_candidates, relations)
         routes, route_relations = build_routes(reaction_nodes)
         relations.extend(route_relations)
@@ -155,7 +266,7 @@ class ReactionGraphBuilder(ReactionGraphModule):
         for item in integrity:
             review_queue.append(self._queue("GRAPH_INTEGRITY", str(item["object_id"]), [str(item["code"])], [str(value) for value in item.get("related_node_ids", []) if isinstance(value, str)], [], _unique(item.get("evidence_refs", [])), "Repair upstream evidence/binding; graph builder cannot repair it."))
         self._dedupe_queue(review_queue)
-        graph_provenance = self._input_provenance(paths)
+        graph_provenance = self._input_provenance(fingerprint_paths)
         status_summary = Counter(node["node_status"] for node in compound_nodes)
         status_summary.update(node["export_status"] for node in reaction_nodes)
         status_summary.update(item["blocking_statuses"][0] for item in review_queue if item.get("blocking_statuses"))
@@ -168,7 +279,7 @@ class ReactionGraphBuilder(ReactionGraphModule):
             graph_status, module_status = "PROVENANCE_INCOMPLETE", ModuleStatus.REVIEW_REQUIRED
         elif any("VISUAL_REVIEW_INCOMPLETE" in item.get("blocking_statuses", []) for item in review_queue):
             graph_status, module_status = "VISUAL_REVIEW_INCOMPLETE", ModuleStatus.REVIEW_REQUIRED
-        elif reaction_nodes:
+        elif reaction_nodes or review_queue:
             graph_status, module_status = "GRAPH_PARTIAL", ModuleStatus.REVIEW_REQUIRED
         else:
             graph_status, module_status = "GRAPH_PARTIAL", ModuleStatus.NO_DATA
@@ -189,7 +300,7 @@ class ReactionGraphBuilder(ReactionGraphModule):
             "graph_id": graph_id,
             "document_id": document_id,
             "graph_builder_version": GRAPH_BUILDER_VERSION,
-            "source_paths": {name: str(path) for name, path in paths.items()},
+            "source_paths": {name: str(path) for name, path in fingerprint_paths.items()},
             "compound_nodes": compound_nodes,
             "reaction_nodes": reaction_nodes,
             "relations": relations,
@@ -221,6 +332,12 @@ class ReactionGraphBuilder(ReactionGraphModule):
     def _structure_records(self, source: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
         visual_by_id = {str(item["structure_id"]): item for item in source["visual_reviews"].get("reviews", []) if isinstance(item, dict) and isinstance(item.get("structure_id"), str)}
         resolved_by_id = {str(item["structure_id"]): item for item in source["resolved_structures"].get("structures", []) if isinstance(item, dict) and isinstance(item.get("structure_id"), str)}
+        stereo_by_id = {str(item["structure_id"]): item for item in source["stereo_evidence"].get("records", []) if isinstance(item, dict) and isinstance(item.get("structure_id"), str)}
+        pool_by_structure = {
+            str(item["structure_object_id"]): item
+            for item in source.get("confirmed_structure_pool", {}).get("structures", [])
+            if isinstance(item, dict) and isinstance(item.get("structure_object_id"), str)
+        }
         symbols_by_segment: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for item in source.get("symbol_definitions", {}).get("definitions", []):
             if isinstance(item, dict) and isinstance(item.get("segment_id"), str):
@@ -233,6 +350,8 @@ class ReactionGraphBuilder(ReactionGraphModule):
             structure_id = str(validated["structure_id"])
             visual = visual_by_id.get(structure_id)
             resolved = resolved_by_id.get(structure_id, {})
+            stereo = stereo_by_id.get(structure_id)
+            pooled = pool_by_structure.get(structure_id)
             segment_id = str(validated.get("segment_id") or structure_id)
             definitions = symbols_by_segment.get(segment_id, [])
             symbol_conflict = any(str(item.get("status") or "UNRESOLVED") not in _RESOLVED_SYMBOL_STATUSES or str(item.get("role") or "") == "DUMMY_ATOM" for item in definitions)
@@ -240,36 +359,46 @@ class ReactionGraphBuilder(ReactionGraphModule):
             messages = [item for item in validated.get("validation_messages", []) if isinstance(item, dict)]
             marker = any(item.get("code") in {"WILDCARD_ATOM_PRESENT", "UNRESOLVED_SYMBOL_DEFINITION", "RADICAL_ELECTRONS_PRESENT"} for item in messages)
             visual_status = str(visual.get("review_status")) if isinstance(visual, dict) else "VISUAL_REVIEW_INCOMPLETE"
-            connectivity_ok = validated.get("release_to_graph") is True and validated.get("release_connectivity") is True and validated.get("connectivity_status") == "CONNECTIVITY_VALID"
+            connectivity_ok = validated.get("release_connectivity") is True and validated.get("connectivity_status") == "CONNECTIVITY_VALID"
             visual_ok = isinstance(visual, dict) and visual_status in _ALLOWED_VISUAL_STATUS and visual.get("release_to_graph") is True
             arbitration_ok = validated.get("input_gate_status") == "ACCEPTED" and bool(resolved)
-            evidence = _unique([*validated.get("evidence_refs", []), *(visual.get("evidence_refs", []) if isinstance(visual, dict) else []), *resolved.get("evidence_refs", [])])
-            stereo_status = str(validated.get("stereo_status") or "STEREO_NOT_EVALUATED")
-            stereo_ok = stereo_status == "STEREO_NOT_APPLICABLE" or (
-                stereo_status == "STEREO_VALID"
-                and isinstance(visual, dict)
-                and visual.get("visual_stereo_pass") is True
-                and visual.get("stereo_match") is True
-                and visual.get("rdkit_stereo_status") == "RDKIT_STEREO_PASS"
-                and bool(visual.get("evidence_refs"))
+            evidence = _unique([*validated.get("evidence_refs", []), *(visual.get("evidence_refs", []) if isinstance(visual, dict) else []), *resolved.get("evidence_refs", []), *(stereo.get("evidence_refs", []) if isinstance(stereo, dict) else [])])
+            stereo_status = str(stereo.get("stereo_status")) if isinstance(stereo, dict) else "STEREO_EVIDENCE_MISSING"
+            stereo_graph_ok = isinstance(stereo, dict) and stereo.get("release_to_graph") is True
+            stereo_export_ok = isinstance(stereo, dict) and stereo.get("release_to_csv") is True
+            pool_ok = "confirmed_structure_pool" not in source or (
+                isinstance(pooled, dict)
+                and pooled.get("structure_identity_status") == "STRUCTURE_IDENTITY_CONFIRMED"
+                and pooled.get("release_connectivity") is True
+                and pooled.get("release_stereo") is True
             )
-            formal = connectivity_ok and visual_ok and arbitration_ok and not symbol_conflict and not marker and stereo_ok and bool(evidence)
+            formal = connectivity_ok and visual_ok and arbitration_ok and pool_ok and not symbol_conflict and not marker and stereo_export_ok and bool(evidence)
             record = {
                 **validated,
                 "structure_id": structure_id,
                 "segment_id": segment_id,
+                # The stereo gate is the sole downstream authority. Do not
+                # inherit an older validator-side stereo flag here.
+                "stereo_status": stereo_status,
                 "visual_review_status": visual_status,
                 "symbol_status": symbol_status,
                 "source_reaction_role": resolved.get("reaction_role") if isinstance(resolved.get("reaction_role"), str) else None,
+                "stereo_evidence_status": stereo_status,
+                "stereo_release_to_graph": stereo_graph_ok,
+                "stereo_release_to_csv": stereo_export_ok,
+                "structure_identity_status": pooled.get("structure_identity_status") if isinstance(pooled, dict) else "LEGACY_POOL_NOT_PROVIDED",
                 "evidence_refs": evidence,
                 "formal_eligible": formal,
                 "formal_blockers": [
                     *([] if connectivity_ok else ["RDKIT_CONNECTIVITY_NOT_RELEASED"]),
                     *([] if visual_ok else ["VISUAL_REVIEW_INCOMPLETE"]),
                     *([] if arbitration_ok else ["ARBITRATION_OR_REVIEW_INCOMPLETE"]),
+                    *([] if pool_ok else ["STRUCTURE_IDENTITY_NOT_CONFIRMED"]),
                     *([] if not symbol_conflict else ["SYMBOL_DEFINITION_CONFLICT"]),
                     *([] if not marker else ["MARKUSH_DUMMY_OR_RADICAL_PRESENT"]),
-                    *([] if stereo_ok else ["STEREO_UNRESOLVED"]),
+                    *([] if isinstance(stereo, dict) else ["STEREO_EVIDENCE_MISSING"]),
+                    *([] if stereo_graph_ok else ["STEREO_UNRESOLVED"]),
+                    *([] if stereo_export_ok else ["STEREO_NOT_RELEASED_FOR_CSV"]),
                     *([] if evidence else ["PROVENANCE_INCOMPLETE"]),
                 ],
             }
@@ -284,7 +413,7 @@ class ReactionGraphBuilder(ReactionGraphModule):
             return None
         placeholders_by_structure[structure_id] = f"placeholder:{_safe(structure_id)}"
         record = records.get(structure_id, {})
-        stereo_only = "STEREO_UNRESOLVED" in record.get("formal_blockers", []) and record.get("release_connectivity") is True
+        stereo_only = record.get("stereo_release_to_graph") is True and record.get("stereo_release_to_csv") is False and record.get("release_connectivity") is True
         return {
             "node_id": placeholders_by_structure[structure_id],
             "structure_id": structure_id,
@@ -298,7 +427,7 @@ class ReactionGraphBuilder(ReactionGraphModule):
             "formal_charge": record.get("formal_charge") if stereo_only and isinstance(record.get("formal_charge"), int) else None,
             "component_type": str(record.get("component_type") or "UNRESOLVED"),
             "connectivity_status": str(record.get("connectivity_status") or "CONNECTIVITY_NOT_EVALUATED"),
-            "stereo_status": "STEREO_UNRESOLVED" if stereo_only else str(record.get("stereo_status") or "STEREO_NOT_EVALUATED"),
+            "stereo_status": str(record.get("stereo_evidence_status") or "STEREO_UNRESOLVED") if stereo_only else str(record.get("stereo_status") or "STEREO_NOT_EVALUATED"),
             "visual_review_status": str(record.get("visual_review_status") or "VISUAL_REVIEW_INCOMPLETE"),
             "symbol_status": str(record.get("symbol_status") or "NOT_APPLICABLE"),
             "aliases": [value for value in [spec.get("compound_label"), record.get("compound_label")] if isinstance(value, str)],
@@ -347,6 +476,7 @@ class ReactionGraphBuilder(ReactionGraphModule):
             mappings_by_object=mappings_by_object,
             formal_records_by_structure_id=records,
             node_by_structure_id=node_by_structure_id,
+            semantic_scene=provisional if isinstance(provisional, dict) and provisional.get("scene_kind") == "SEMANTIC_SCENE" else None,
         )
         local_nodes: list[dict[str, Any]] = []
         participants = list(binding.participants)
@@ -420,7 +550,17 @@ class ReactionGraphBuilder(ReactionGraphModule):
             "reaction_type_compatibility": str(validated_reaction.get("reaction_type_compatibility") or "REACTION_TYPE_NOT_AVAILABLE"),
             "structure_consistency_status": str(validated_reaction.get("structure_consistency_status") or "REACTION_REVIEW_REQUIRED"),
             "source_event_ids": [str(event["event_id"])] if event is not None else [],
-            "figure_ids": [str(topology["figure_id"])] if topology is not None and isinstance(topology.get("figure_id"), str) else [],
+            "figure_ids": [
+                value
+                for value in [
+                    str(topology["figure_id"])
+                    if topology is not None and isinstance(topology.get("figure_id"), str)
+                    else str(provisional["figure_id"])
+                    if isinstance(provisional, dict) and isinstance(provisional.get("figure_id"), str)
+                    else None
+                ]
+                if value
+            ],
             "evidence_refs": evidence or [f"reaction:{reaction_id}"],
             "validation_status": validation_status,
             "export_status": export_status,
@@ -429,6 +569,301 @@ class ReactionGraphBuilder(ReactionGraphModule):
         }
         queue = [self._queue("REACTION", reaction_id, blockers, [item["node_id"] for item in participants], [reaction_id], reaction["evidence_refs"], "Resolve upstream topology/mapping/structure/condition evidence before export.")] if blockers else []
         return reaction, relations, queue, local_nodes
+
+    @staticmethod
+    def _document_doi(document_layout: dict[str, Any]) -> dict[str, Any] | None:
+        """Return one DOI only when the normalized paper text states it uniquely.
+
+        References are deliberately ignored unless their block is a document
+        citation/DOI locator.  Multiple distinct candidates remain unresolved;
+        a graph must never select one by position or frequency.
+        """
+        candidates: dict[str, list[str]] = defaultdict(list)
+        for page in document_layout.get("pages", []):
+            if not isinstance(page, dict):
+                continue
+            for collection_name in ("text_blocks", "captions"):
+                for block in page.get(collection_name, []):
+                    if not isinstance(block, dict):
+                        continue
+                    content = block.get("content")
+                    if not isinstance(content, str):
+                        continue
+                    locator = content.casefold()
+                    if not any(marker in locator for marker in ("doi.org/", "doi:", "how to cite")):
+                        continue
+                    block_id = block.get("block_id")
+                    if not isinstance(block_id, str) or not block_id:
+                        continue
+                    for match in _DOI_PATTERN.findall(content):
+                        doi = match.rstrip(".,;:)]}")
+                        candidates[doi.casefold()].append(block_id)
+        if len(candidates) != 1:
+            return None
+        doi_key, block_ids = next(iter(candidates.items()))
+        return {
+            "value": doi_key,
+            "evidence_refs": [f"document-layout:{block_id}:doi" for block_id in sorted(set(block_ids))],
+            "source_type": "DOCUMENT_LAYOUT_TEXT",
+            "confidence": None,
+        }
+
+    @staticmethod
+    def _scope_instance_rows(
+        source: dict[str, Any],
+        *,
+        document_doi: dict[str, Any] | None = None,
+        entity_registry: EntityRegistry | None = None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Project only formally released v2 Scope instances into the graph."""
+        nodes: list[dict[str, Any]] = []
+        reactions: list[dict[str, Any]] = []
+        relations: list[dict[str, Any]] = []
+        queue: list[dict[str, Any]] = []
+        textual_condition_nodes: dict[str, dict[str, Any]] = {}
+        external_condition_nodes: dict[str, dict[str, Any]] = {}
+
+        def materialize_textual_condition(*, kind: str, name: str, evidence_refs: list[str]) -> str:
+            """Retain named v2 condition evidence without inventing a structure.
+
+            Names are graph-connected so that downstream users can distinguish
+            absent text from an unapproved structure.  They remain
+            ``TEXTUAL_ROLE_ONLY`` and can never supply a SMILES field.
+            """
+            node_id = f"agent:{kind.casefold()}:{_safe(name.casefold())}"
+            existing = textual_condition_nodes.get(node_id)
+            if existing is None:
+                textual_condition_nodes[node_id] = {
+                    "node_id": node_id,
+                    "structure_id": node_id,
+                    "segment_id": None,
+                    "compound_label": name,
+                    "canonical_smiles_isomeric": None,
+                    "canonical_smiles_connectivity": None,
+                    "inchi": None,
+                    "inchikey": None,
+                    "molecular_formula": None,
+                    "formal_charge": None,
+                    "component_type": "TEXTUAL_ROLE_ONLY",
+                    "connectivity_status": "NOT_EVALUATED",
+                    "stereo_status": "NOT_APPLICABLE",
+                    "visual_review_status": "NOT_APPLICABLE",
+                    "symbol_status": "NOT_APPLICABLE",
+                    "aliases": [name],
+                    "source_occurrences": [],
+                    "evidence_refs": _unique(evidence_refs) or [f"v2-condition:{kind}:{name}"],
+                    "node_status": "TEXTUAL_ROLE_ONLY",
+                    "release_to_export": False,
+                }
+            else:
+                existing["evidence_refs"] = _unique([*existing["evidence_refs"], *evidence_refs])
+            return node_id
+
+        def materialize_condition(
+            *,
+            kind: str,
+            name: str,
+            evidence_refs: list[str],
+            entity_type: str | None,
+        ) -> tuple[str, list[str], str]:
+            """Use a structure only when its DOI binding is exact and signed.
+
+            This function deliberately has no name-to-SMILES fallback.  The
+            registry may enrich an already explicit condition name, but an
+            absent/ambiguous DOI binding continues through the text-only
+            branch with the original evidence intact.
+            """
+            doi = document_doi.get("value") if isinstance(document_doi, dict) else None
+            if entity_registry is not None and entity_type is not None and isinstance(doi, str) and doi:
+                resolved = entity_registry.resolve(name, doi, entity_type=entity_type)
+                binding_refs = _unique(resolved.get("binding_evidence_refs", []))
+                has_binding_evidence = bool(set(evidence_refs) & set(binding_refs))
+                if resolved.get("status") == "DOI_ENTITY_VERIFIED" and has_binding_evidence:
+                    entity_id = str(resolved["entity_id"])
+                    signature = str(resolved["structure_signature_sha256"])
+                    smiles = str(resolved["canonical_smiles"])
+                    binding_id = str(resolved["binding_id"])
+                    node_id = f"external-agent:{kind.casefold()}:{_safe(entity_id)}:{signature[:16]}"
+                    node_refs = _unique([
+                        *evidence_refs,
+                        *_unique(resolved.get("evidence_refs", [])),
+                        f"doi-entity-binding:{binding_id}",
+                    ])
+                    existing = external_condition_nodes.get(node_id)
+                    if existing is None:
+                        observed_name = resolved.get("binding_observed_name")
+                        stereo_status = (
+                            "STEREO_TEXT_CONFIRMED"
+                            if kind == "LIGAND" and isinstance(observed_name, str) and observed_name.startswith(("(R)-", "(S)-"))
+                            else "STEREO_NOT_APPLICABLE"
+                        )
+                        external_condition_nodes[node_id] = {
+                            "node_id": node_id,
+                            "structure_id": f"external-registry:{entity_id}:{signature[:16]}",
+                            "segment_id": None,
+                            "compound_label": name,
+                            "canonical_smiles_isomeric": smiles,
+                            "canonical_smiles_connectivity": smiles,
+                            "inchi": None,
+                            "inchikey": resolved.get("inchikey"),
+                            "molecular_formula": None,
+                            "formal_charge": None,
+                            "component_type": "MULTI_COMPONENT" if "." in smiles else "SINGLE_COMPONENT",
+                            "connectivity_status": "EXTERNAL_REFERENCE_VALIDATED",
+                            "stereo_status": stereo_status,
+                            "visual_review_status": "NOT_APPLICABLE",
+                            "symbol_status": "NOT_APPLICABLE",
+                            "aliases": _unique([name, observed_name]),
+                            "source_occurrences": [],
+                            "evidence_refs": node_refs,
+                            "node_status": "FORMAL_RELEASED",
+                            "release_to_export": True,
+                        }
+                    else:
+                        existing["aliases"] = _unique([*existing["aliases"], name])
+                        existing["evidence_refs"] = _unique([*existing["evidence_refs"], *node_refs])
+                    return node_id, node_refs, "DOI_ENTITY_VERIFIED"
+            return materialize_textual_condition(kind=kind, name=name, evidence_refs=evidence_refs), evidence_refs, "TEXTUAL_CONDITION_EVIDENCED"
+
+        for row in source.get("reaction_instances", []):
+            if not isinstance(row, dict):
+                continue
+            reaction_id = str(row.get("reaction_instance_id") or "unknown")
+            refs = _unique(row.get("provenance", [])) or [f"scope-instance-v2:{reaction_id}"]
+            formal = row.get("instance_status") == "FORMAL_REACTION_READY" and row.get("release_to_graph") is True and row.get("release_to_csv") is True
+            if not formal:
+                queue.append(ReactionGraphBuilder._queue("SCOPE_REACTION_INSTANCE_V2", reaction_id, _unique(row.get("blocking_reasons", [])) or [str(row.get("instance_status") or "INSTANCE_NOT_FORMAL")], [], [], refs, "Only FORMAL_REACTION_READY v2 instances with both release flags may enter the formal graph."))
+                continue
+            reactant = row.get("reactant_participant") if isinstance(row.get("reactant_participant"), dict) else {}
+            product = row.get("product_participant") if isinstance(row.get("product_participant"), dict) else {}
+            reactant_smiles, product_smiles = reactant.get("canonical_smiles"), product.get("canonical_smiles")
+            if not isinstance(reactant_smiles, str) or not reactant_smiles or not isinstance(product_smiles, str) or not product_smiles:
+                queue.append(ReactionGraphBuilder._queue("SCOPE_REACTION_INSTANCE_V2", reaction_id, ["FORMAL_PARTICIPANT_STRUCTURE_MISSING"], [], [], refs, "Return the missing formal participant through the v2 validator."))
+                continue
+            reactant_id = f"scope-v2-node:{reactant.get('participant_id')}"
+            product_id = f"scope-v2-node:{product.get('participant_id')}"
+            def node(node_id: str, participant: dict[str, Any], smiles: str) -> dict[str, Any]:
+                label = participant.get("label") if isinstance(participant.get("label"), str) else None
+                return {"node_id": node_id, "structure_id": str(participant.get("structure_object_id") or node_id), "segment_id": None, "compound_label": label, "canonical_smiles_isomeric": smiles, "canonical_smiles_connectivity": smiles, "inchi": None, "inchikey": None, "molecular_formula": None, "formal_charge": None, "component_type": "SINGLE_COMPONENT", "connectivity_status": "CONNECTIVITY_VALID", "stereo_status": "STEREO_CONFIRMED", "visual_review_status": "VISUAL_REVIEW_PASS", "symbol_status": "NOT_APPLICABLE", "aliases": [label] if label else [], "source_occurrences": [], "evidence_refs": refs, "node_status": "FORMAL_RELEASED", "release_to_export": True}
+            nodes.extend([node(reactant_id, reactant, reactant_smiles), node(product_id, product, product_smiles)])
+            # Footnote overrides are an explicit upstream v2 condition layer,
+            # not an inference opportunity.  Later declared layers take
+            # precedence over shared-template fields.
+            fields = {
+                name: value
+                for layer in [*row.get("condition_layers", []), *row.get("footnote_overrides", [])]
+                if isinstance(layer, dict)
+                for name, value in (layer.get("fields", {}) or {}).items()
+                if isinstance(value, dict)
+            }
+            conditions_field = fields.get("conditions", {})
+            condition_values = conditions_field.get("value") if isinstance(conditions_field.get("value"), dict) else {}
+
+            def field_value(record: dict[str, Any] | None, *, fallback_value: Any = None, fallback_refs: list[str] | None = None) -> dict[str, Any]:
+                record = record if isinstance(record, dict) else {}
+                status = str(record.get("status") or "")
+                if status == "VERIFIED":
+                    source_type = "EXPLICIT"
+                elif status in {"EXPLICIT", "INHERITED", "NOT_FOUND"}:
+                    source_type = status
+                else:
+                    source_type = "NOT_FOUND" if record.get("value", fallback_value) is None else "INHERITED"
+                return {
+                    "value": record.get("value", fallback_value),
+                    "source_type": source_type,
+                    "source_event_id": None,
+                    "evidence_refs": _unique(record.get("provenance_ids", [])) or fallback_refs or refs,
+                    "confidence": None,
+                }
+
+            def condition_value(name: str) -> dict[str, Any]:
+                direct = fields.get(name)
+                if isinstance(direct, dict):
+                    return field_value(direct)
+                return field_value(
+                    None,
+                    fallback_value=condition_values.get(name),
+                    fallback_refs=_unique(conditions_field.get("provenance_ids", [])) or refs,
+                )
+
+            def named_condition_values(name: str) -> tuple[list[str], list[str]]:
+                record = fields.get(name)
+                if not isinstance(record, dict) or str(record.get("status") or "") not in {"VERIFIED", "INHERITED", "EXPLICIT"}:
+                    return [], []
+                values = record.get("value")
+                if not isinstance(values, list):
+                    return [], []
+                # Preserve only already-declared string tokens.  In
+                # particular, this does not normalize names into SMILES.
+                return _unique(values), _unique(record.get("provenance_ids", [])) or refs
+
+            condition_bundle = {
+                "temperature_c": condition_value("temperature_c"),
+                "pressure_atm": condition_value("pressure_atm"),
+                "time_h": condition_value("time_h"),
+                "substrate_catalyst_ratio": condition_value("substrate_catalyst_ratio"),
+                "solvent_node_ids": [], "additive_node_ids": [], "catalyst_node_ids": [], "ligand_node_ids": [], "reagent_node_ids": [], "other_conditions": [], "conflicts": [],
+            }
+            condition_relations: list[dict[str, Any]] = []
+            condition_refs: list[str] = []
+            for field_name, relation_type, condition_key, kind, entity_type in (
+                ("metal", "CATALYZES", "catalyst_node_ids", "METAL", None),
+                ("catalysts", "CATALYZES", "catalyst_node_ids", "CATALYST", "CATALYST"),
+                ("ligand", "USES_LIGAND", "ligand_node_ids", "LIGAND", "LIGAND"),
+                ("solvents", "USES_SOLVENT", "solvent_node_ids", "SOLVENT", "SOLVENT"),
+                ("additives", "USES_ADDITIVE", "additive_node_ids", "ADDITIVE", "ADDITIVE"),
+                ("gases", "USES_REAGENT", "reagent_node_ids", "GAS", None),
+            ):
+                values, field_refs = named_condition_values(field_name)
+                for value in values:
+                    node_id, relation_refs, relation_status = materialize_condition(
+                        kind=kind,
+                        name=value,
+                        evidence_refs=field_refs,
+                        entity_type=entity_type,
+                    )
+                    condition_bundle[condition_key].append(node_id)
+                    condition_relations.append(ReactionGraphBuilder._relation(node_id, reaction_id, relation_type, relation_refs, relation_status))
+                if values:
+                    condition_refs.extend(field_refs)
+                    if field_name == "gases":
+                        condition_bundle["other_conditions"].append({"condition_kind": "GAS", "values": values, "evidence_refs": field_refs, "status": "TEXTUAL_CONDITION_EVIDENCED"})
+            mol_percent = condition_values.get("mol_percent")
+            if isinstance(mol_percent, list) and mol_percent:
+                condition_bundle["other_conditions"].append({"condition_kind": "MOL_PERCENT", "values": mol_percent, "evidence_refs": _unique(conditions_field.get("provenance_ids", [])) or refs, "status": "TEXTUAL_CONDITION_EVIDENCED"})
+
+            result_fields = row.get("result_fields") if isinstance(row.get("result_fields"), dict) else {}
+            reaction = {
+                "reaction_id": reaction_id,
+                "source_reaction_ids": [reaction_id],
+                "reaction_scope": "SUBSTRATE_SCOPE",
+                "reaction_type": "scope_template_transformation",
+                "participants": [
+                    {"node_id": reactant_id, "role": "REACTANT", "coefficient": None, "mapping_source": "scope_reaction_instance_v2", "evidence_refs": refs, "binding_status": "PARTICIPANT_BINDING_CONFIRMED"},
+                    {"node_id": product_id, "role": "PRODUCT", "coefficient": None, "mapping_source": "scope_reaction_instance_v2", "evidence_refs": refs, "binding_status": "PARTICIPANT_BINDING_CONFIRMED"},
+                ],
+                "conditions": condition_bundle,
+                "results": {
+                    "yield_percent": field_value(result_fields.get("yield")),
+                    "ee_percent": field_value(result_fields.get("ee")),
+                    "dr": field_value(result_fields.get("dr")),
+                    "ddg": field_value(result_fields.get("ddg")),
+                },
+                "reaction_type_compatibility": "REACTION_TYPE_COMPATIBLE",
+                "structure_consistency_status": "REACTION_STRUCTURE_VALID",
+                "source_event_ids": [],
+                "figure_ids": [str(row.get("figure_id"))],
+                "evidence_refs": _unique([*refs, *condition_refs]),
+                "validation_status": "REACTION_VALID",
+                "export_status": "READY_FOR_EXPORT",
+                "blocking_statuses": [],
+                "aho_fields": {"doi": document_doi} if document_doi is not None else {},
+            }
+            reactions.append(reaction)
+            relations.extend([ReactionGraphBuilder._relation(reactant_id, reaction_id, "REACTANT_IN", refs, "PARTICIPANT_BINDING_CONFIRMED"), ReactionGraphBuilder._relation(reaction_id, product_id, "PRODUCES", refs, "PARTICIPANT_BINDING_CONFIRMED"), *condition_relations])
+        nodes.extend(textual_condition_nodes.values())
+        nodes.extend(external_condition_nodes.values())
+        return nodes, reactions, relations, queue
 
     @staticmethod
     def _scope(event: dict[str, Any] | None, provisional: dict[str, Any] | None) -> str:

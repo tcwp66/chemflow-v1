@@ -18,6 +18,7 @@ def test_reaction_graph_empty_artifact_obeys_extended_public_contract(tmp_path, 
             reaction_topology_path=tmp_path / "reaction_topology.json",
             multimodal_mapping_path=tmp_path / "multimodal_mapping.json",
             chemical_semantics_path=tmp_path / "chemical_semantics.json",
+            stereo_evidence_path=tmp_path / "stereo_evidence.json",
         )
     )
     context = RunContext("contract", tmp_path / "run", default_config)

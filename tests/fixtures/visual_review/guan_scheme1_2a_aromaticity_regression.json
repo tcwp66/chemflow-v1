@@ -1,0 +1,53 @@
+{
+  "fixture_schema": "chem_workflow.visual_review_regression_fixture",
+  "fixture_version": "1.0.0",
+  "source": {
+    "document": "Guan, Copper-Catalyzed Asymmetric Hydrogenation of Unsymmetrical ortho-Br Substituted",
+    "scheme": "Scheme 1",
+    "label": "2a",
+    "segment_id": "blk-24eff36a546ffaf7:segment:003"
+  },
+  "expected_rdkit_audit": {
+    "ring_count": 2,
+    "ring_sizes": [6, 6],
+    "aromatic_ring_count": 1,
+    "explicit_double_bond_count": 2,
+    "aromatic_bond_count": 6
+  },
+  "source_aromaticity_observations": [
+    {
+      "ring_id": "aryl_ring",
+      "visible_double_bond_count": 3,
+      "double_bond_position_evidence": [
+        "three alternating double bonds in the para-methyl phenyl ring"
+      ],
+      "aromaticity_observation": "AROMATIC",
+      "evidence": [
+        "original structure crop"
+      ]
+    },
+    {
+      "ring_id": "bromo_cyclohexadiene_ring",
+      "visible_double_bond_count": 2,
+      "double_bond_position_evidence": [
+        "upper-left ring bond",
+        "lower-right ring bond"
+      ],
+      "aromaticity_observation": "NON_AROMATIC",
+      "evidence": [
+        "original structure crop: the brominated six-membered ring has two visible double bonds, not three"
+      ]
+    }
+  ],
+  "expected_result": {
+    "crop_status": "PASS",
+    "ocsr_parse_status": "PASS",
+    "visual_connectivity_status": "PASS",
+    "visual_aromaticity_status": "PASS",
+    "visual_stereo_status": "UNRESOLVED",
+    "secondary_model_requirement": "REQUIRED",
+    "secondary_model_status": "UNAVAILABLE",
+    "release_status": "BLOCKED",
+    "release_to_graph": false
+  }
+}

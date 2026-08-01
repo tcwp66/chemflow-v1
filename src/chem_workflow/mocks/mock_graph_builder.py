@@ -56,7 +56,7 @@ class MockGraphBuilder(ReactionGraphModule):
 
         status = ModuleStatus.REVIEW_REQUIRED if edges else ModuleStatus.NO_DATA
         inherited_provenance = []
-        for dependency in ("multimodal_mapper", "structure_resolver", "validator", "visual_structure_reviewer"):
+        for dependency in ("multimodal_mapper", "structure_resolver", "validator", "visual_structure_reviewer", "stereo_evidence"):
             inherited_provenance.extend(inputs[dependency]["provenance"])
         return ModuleExecution(
             status=status,

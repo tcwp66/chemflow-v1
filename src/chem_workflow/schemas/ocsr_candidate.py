@@ -27,6 +27,9 @@ AGGREGATE_STATUS = [
     "REVIEW_REQUIRED",
 ]
 
+OCSR_RUN_MODES = ["molscribe_only_with_human_review", "single_primary", "single_primary_with_escalation", "strict_dual"]
+SECONDARY_MODEL_STATUS = ["NOT_REQUESTED", "SECONDARY_MODEL_AVAILABLE", "SECONDARY_MODEL_UNAVAILABLE", "SECONDARY_MODEL_DISABLED_BY_POLICY"]
+
 CANDIDATE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": [
@@ -61,6 +64,8 @@ CANDIDATE_SCHEMA: dict[str, Any] = {
         "model_confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
         "status": {"enum": CANDIDATE_STATUS},
         "runtime_seconds": {"type": "number", "minimum": 0},
+        "worker_runtime": {"type": ["object", "null"]},
+        "denoise_topology_check": {"type": "object"},
         "error_code": {"type": ["string", "null"]},
         "error_message": {"type": ["string", "null"]},
         "attempt_count": {"type": "integer", "minimum": 0},
@@ -88,6 +93,12 @@ TARGET_SCHEMA: dict[str, Any] = {
         "aggregate_status",
         "checkpoint_status",
         "provenance_ids",
+        "run_mode",
+        "secondary_escalation_required",
+        "secondary_escalation_reasons",
+        "secondary_model_status",
+        "input_quality",
+        "input_plan",
     ],
     "properties": {
         "target_id": {"type": "string", "minLength": 1},
@@ -95,6 +106,22 @@ TARGET_SCHEMA: dict[str, Any] = {
         "figure_object_id": {"type": ["string", "null"]},
         "reaction_id": {"type": ["string", "null"]},
         "reaction_role": {"enum": ["reactant", "product", "unknown"]},
+        "reaction_participations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["reaction_id", "reaction_role", "evidence_refs"],
+                "properties": {
+                    "reaction_id": {"type": "string", "minLength": 1},
+                    "reaction_role": {"enum": ["reactant", "product", "unknown"]},
+                    "evidence_refs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
         "compound_label": {"type": ["string", "null"]},
         "selected_crop_path": {"type": ["string", "null"]},
         "input_image_hash": {"type": ["string", "null"]},
@@ -119,6 +146,12 @@ TARGET_SCHEMA: dict[str, Any] = {
         "aggregate_status": {"enum": AGGREGATE_STATUS},
         "checkpoint_status": {"enum": ["HIT", "MISS", "NOT_APPLICABLE"]},
         "provenance_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "run_mode": {"enum": OCSR_RUN_MODES},
+        "secondary_escalation_required": {"type": "boolean"},
+        "secondary_escalation_reasons": {"type": "array", "items": {"type": "string"}},
+        "secondary_model_status": {"enum": SECONDARY_MODEL_STATUS},
+        "input_quality": {"type": "object"},
+        "input_plan": {"type": "object"},
     },
     "additionalProperties": False,
 }

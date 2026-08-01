@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from chem_workflow.interfaces.module_result import ModuleResult
 from chem_workflow.schemas.common import make_artifact, validate_artifact
+from chem_workflow.io import sha256_value
 from chem_workflow.statuses.common import BLOCKING_STATUSES, ModuleStatus
 from chem_workflow import __version__ as CHEM_WORKFLOW_VERSION
 
@@ -32,6 +33,15 @@ class BaseModule(ABC):
     # ``validator`` module).  This is contract metadata, not inferred output.
     producer_module: str | None = None
     producer_version: str = CHEM_WORKFLOW_VERSION
+    # External single-stage commands may publish a bare public projection,
+    # but only this declared name is allowed to be projected from the formal
+    # validated envelope by ``run_external_stage``.
+    public_artifact_filename: str | None = None
+    # Most stages publish ``<projection>.artifact.json`` beside their readable
+    # payload.  A source stage may instead require the stable public name to be
+    # the canonical envelope itself; its projection then uses the declared
+    # ``public_artifact_filename`` sidecar name.
+    public_envelope_filename: str | None = None
 
     @abstractmethod
     def empty_data(self) -> dict[str, Any]:
@@ -94,6 +104,9 @@ class BaseModule(ABC):
             provenance=execution.provenance,
             issues=execution.issues,
             metrics=execution.metrics,
+            input_fingerprints={"stage_input_fingerprint": input_fingerprint},
+            config_fingerprints={"config_sha256": sha256_value(context.config)},
+            model_weight_sha256=self._model_weight_sha256(),
         )
         try:
             validate_artifact(artifact, self.output_schema)
@@ -114,6 +127,9 @@ class BaseModule(ABC):
                         "details": {},
                     }
                 ],
+                input_fingerprints={"stage_input_fingerprint": input_fingerprint},
+                config_fingerprints={"config_sha256": sha256_value(context.config)},
+                model_weight_sha256=self._model_weight_sha256(),
             )
             validate_artifact(artifact, self.output_schema)
             execution = ModuleExecution(status=ModuleStatus.FAILED, data=self.empty_data())
@@ -126,3 +142,29 @@ class BaseModule(ABC):
             finished_at=finished_at,
             input_fingerprint=input_fingerprint,
         )
+
+    def _model_weight_sha256(self) -> dict[str, str | None]:
+        """Collect declared adapter checkpoint hashes without inspecting models."""
+
+        values: dict[str, str | None] = {}
+        for attribute in (
+            "candidate_provider",
+            "molscribe_adapter",
+            "decimer_adapter",
+            "provider",
+            "renderer",
+            "reviewer",
+            "rdkit_comparator",
+            "auditor",
+        ):
+            adapter = getattr(self, attribute, None)
+            config = getattr(adapter, "provenance_config", None)
+            if not callable(config):
+                continue
+            details = config()
+            if not isinstance(details, dict):
+                continue
+            name = str(details.get("model_name") or details.get("name") or attribute)
+            digest = details.get("checkpoint_hash") or details.get("weights_sha256")
+            values[name] = str(digest) if isinstance(digest, str) else None
+        return values

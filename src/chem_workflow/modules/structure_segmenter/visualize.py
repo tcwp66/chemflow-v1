@@ -30,7 +30,7 @@ def render_segmentation_overlays(data: dict[str, Any], output_dir: Path) -> dict
         for segment in segments_by_figure.get(figure_id, []):
             raw = tuple(int(round(value)) for value in segment["raw_mask_bbox_figure"])
             expanded = tuple(int(round(value)) for value in segment["expanded_mask_bbox_figure"])
-            color = "#00a651" if segment["alignment_status"] == "OBJECT_ALIGNMENT_CONFIRMED" else "#dc3545"
+            color = "#00a651" if segment["alignment_status"] in {"OBJECT_ALIGNMENT_CONFIRMED", "AI_SCENE_GEOMETRY_CONFIRMED"} else "#dc3545"
             draw.rectangle(raw, outline=color, width=2)
             draw.rectangle(expanded, outline="#ff9800", width=1)
             label = f"{segment['segment_id'].rsplit(':', 1)[-1]} {segment['alignment_status']}"

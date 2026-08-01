@@ -1,4 +1,24 @@
 release_gate:
+  ocsr:
+    # Only MolScribe is an OCSR inference dependency. DECIMER Image
+    # Segmentation below remains a separate upstream segmentation component.
+    mode: molscribe_only_with_human_review
+    primary_model: molscribe
+    secondary_model: disabled_by_policy
+    input_policy:
+      min_long_edge_px: 1200
+      target_long_edge_px: 1400
+      min_short_edge_px: 400
+      min_margin_px: 90
+      min_bond_length_px: 18
+      min_stroke_width_px: 1.2
+      min_render_dpi: 600
+      max_render_dpi: 1800
+      dpi_step: 50
+      max_total_pixels: 12000000
+      max_attempts: 4
+      # Figure-coordinate registration tolerance, scaled per local PDF clip.
+      mask_dilation_px: 1
   policy_path: config/release_policy.yaml
   schema_freeze_path: config/schema_freeze.yaml
   cache_policy_path: config/cache_policy.yaml
@@ -60,4 +80,8 @@ release_gate:
     required: true
     configured: true
     kind: codex_multimodal_file_exchange
+  stereo_evidence:
+    enabled: true
+    mode: strict_stereo
+    required_interfaces: [main_document_layout, si_document_layouts, visual_review, review_package]
   output_directory: runs

@@ -14,11 +14,12 @@ from chem_workflow.orchestration.schema_audit import FrozenSchemaAuditor
 from chem_workflow.schemas.common import SCHEMA_VERSION
 
 
-READINESS_VERSION = "test-readiness-1.1.0"
+READINESS_VERSION = "test-readiness-1.3.0"
 REQUIRED_POLICY_RULES = {
     "DUAL_OCSR_VISUAL_RDKIT_AUTO_PASS", "DUAL_OCSR_CONFLICT", "CROP_FAILURE", "STEREO_CONFLICT",
     "UNDEFINED_MARKUSH_OR_DUMMY", "MCS_AMBIGUITY", "METAL_COMPLEX_PARTIAL", "AI_BACKRENDER_INCOMPLETE",
-    "SOURCE_EVIDENCE_INSUFFICIENT", "VISUAL_REVIEW_FAILURE", "GRAPH_NOT_READY",
+    "SOURCE_EVIDENCE_INSUFFICIENT", "VISUAL_REVIEW_FAILURE", "GRAPH_NOT_READY", "STEREO_EVIDENCE_GATE",
+    "AI_VISION_CANDIDATE_RECOVERY", "AI_VISION_CANDIDATE_REJECTION",
 }
 REQUIRED_FIXTURES = {
     "clean_single_reaction", "substrate_scope", "multistep_route", "contaminated_crop", "dual_ocsr_conflict",
@@ -59,11 +60,13 @@ _RELEASE_DECISIONS = {
     "REVIEW_QUEUE",
 }
 CACHE_INVALIDATION_MATRIX = {
-    "pdf": ["document_parser", "semantic_parser", "topology_parser", "multimodal_mapper", "structure_segmenter", "crop_qc", "ocsr", "structure_resolver", "validator", "visual_structure_reviewer", "reaction_graph", "exporter"],
-    "mineru_layout": ["semantic_parser", "topology_parser", "multimodal_mapper", "structure_segmenter", "crop_qc", "ocsr", "structure_resolver", "validator", "visual_structure_reviewer", "reaction_graph", "exporter"],
-    "selected_crop": ["ocsr", "structure_resolver", "validator", "visual_structure_reviewer", "reaction_graph", "exporter"],
-    "arbitrated_smiles": ["validator", "visual_structure_reviewer", "reaction_graph", "exporter"],
-    "visual_review": ["reaction_graph", "exporter"],
+    "pdf": ["document_parser", "semantic_parser", "topology_parser", "multimodal_mapper", "structure_segmenter", "crop_qc", "ocsr", "structure_resolver", "validator", "visual_structure_reviewer", "stereo_evidence", "reaction_graph", "exporter"],
+    "mineru_layout": ["semantic_parser", "topology_parser", "multimodal_mapper", "structure_segmenter", "crop_qc", "ocsr", "structure_resolver", "validator", "visual_structure_reviewer", "stereo_evidence", "reaction_graph", "exporter"],
+    "selected_crop": ["ocsr", "structure_resolver", "validator", "visual_structure_reviewer", "stereo_evidence", "reaction_graph", "exporter"],
+    "arbitrated_smiles": ["validator", "visual_structure_reviewer", "stereo_evidence", "reaction_graph", "exporter"],
+    "visual_review": ["stereo_evidence", "reaction_graph", "exporter"],
+    "si_text_or_layout": ["stereo_evidence", "reaction_graph", "exporter"],
+    "stereo_evidence": ["reaction_graph", "exporter"],
     "conditions": ["reaction_graph", "exporter"],
     "csv_format_config": ["exporter"],
 }
@@ -150,14 +153,21 @@ class ReleaseReadinessRunner:
         policy = _yaml(self.root / str(config["policy_path"]))
         rules = {item.get("id") for item in policy.get("rules", []) if isinstance(item, dict)}
         immutable = policy.get("immutable_rules", {})
+        stereo = policy.get("stereochemistry", {}) if isinstance(policy.get("stereochemistry"), dict) else {}
         complete = (
             REQUIRED_POLICY_RULES <= rules
             and immutable.get("ai_may_modify_release_flags") is False
-            and immutable.get("ai_may_generate_smiles") is False
+            # A proposal is allowed only through the narrowly-defined
+            # source-hash-bound recovery route.  AI still may not alter
+            # release flags, and the file-review protocol remains unable to
+            # generate SMILES so that its later visual check is independent.
+            and immutable.get("ai_may_generate_smiles") is True
             and immutable.get("file_review_may_modify_release_flags") is False
             and immutable.get("file_review_may_generate_smiles") is False
             and immutable.get("graph_must_be_ready_for_csv") is True
             and immutable.get("mock_or_fixture_fallback_allowed") is False
+            and stereo.get("mode") in {"strict_stereo", "connectivity_allowed"}
+            and stereo.get("release_to_csv_requires_stereo") is True
         )
         return {"path": str(self.root / str(config["policy_path"])), "policy_id": policy.get("policy_id"), "policy_version": policy.get("policy_version"), "rule_ids": sorted(item for item in rules if isinstance(item, str)), "missing_rules": sorted(REQUIRED_POLICY_RULES - rules), "complete": complete}
 

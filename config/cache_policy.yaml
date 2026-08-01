@@ -5,7 +5,10 @@ cache_policy:
     - mineru_layout
     - selected_crop
     - arbitrated_smiles
+    - ai_vision_structure_proposal
     - visual_review
+    - si_text_or_layout
+    - stereo_evidence
     - conditions
     - csv_format_config
   enforcement_paths: [pipeline, single_stage, external_stage]
@@ -18,6 +21,18 @@ cache_policy:
       config_paths: [project.schema_version, semantic_parser]
       resources: [config/openchemie_text.yaml, config/chemical_lexicons.yaml, config/symbol_definitions.yaml]
       runtime_keys: [openchemie, chemner, chemrxnextractor]
+    paper_evidence_index:
+      config_paths: [project.schema_version, semantic_parser]
+      resources: []
+      runtime_keys: []
+    candidate_evidence:
+      config_paths: [project.schema_version, release_policy]
+      resources: [config/release_policy.yaml]
+      runtime_keys: []
+    evidence_arbitration:
+      config_paths: [project.schema_version, release_policy]
+      resources: [config/release_policy.yaml]
+      runtime_keys: []
     topology_parser:
       config_paths: [project.schema_version, topology_parser]
       resources: [config/openchemie_topology.yaml]
@@ -26,13 +41,21 @@ cache_policy:
       config_paths: [project.schema_version, multimodal_mapper]
       resources: []
       runtime_keys: []
+    reaction_scene:
+      config_paths: [project.schema_version, semantic_parser]
+      resources: []
+      runtime_keys: []
+    ai_scene_planner:
+      config_paths: [project.schema_version, release_policy]
+      resources: [config/release_policy.yaml]
+      runtime_keys: [codex_multimodal_reviewer]
     structure_segmenter:
       config_paths: [project.schema_version, structure_segmenter]
       resources: [config/decimer_segmentation.yaml]
       runtime_keys: [decimer_segmentation]
     crop_qc:
-      config_paths: [project.schema_version, crop_qc, thresholds]
-      resources: [config/thresholds.yaml]
+      config_paths: [project.schema_version, crop_qc, thresholds, ocsr]
+      resources: [config/thresholds.yaml, config/ocsr.yaml]
       runtime_keys: []
     ocsr:
       config_paths: [project.schema_version, ocsr]
@@ -48,7 +71,7 @@ cache_policy:
       runtime_keys: []
     structure_resolver:
       config_paths: [project.schema_version, structure_arbitration]
-      resources: [config/structure_arbitration.yaml, config/symbol_definitions.yaml, config/entity_registry.yaml]
+      resources: [config/structure_arbitration.yaml, config/ai_vision_proposal_abbreviations.json, config/symbol_definitions.yaml, config/entity_registry.yaml, config/release_policy.yaml]
       runtime_keys: [rdkit]
     validator:
       config_paths: [project.schema_version, rdkit_validation]
@@ -56,10 +79,22 @@ cache_policy:
       runtime_keys: [rdkit]
     visual_structure_reviewer:
       config_paths: [project.schema_version, visual_structure_review]
-      resources: [config/release_policy.yaml]
+      resources: [config/release_policy.yaml, config/ai_vision_proposal_abbreviations.json]
       runtime_keys: [rdkit, codex_multimodal_reviewer]
+    structure_identity:
+      config_paths: [project.schema_version, release_policy]
+      resources: [config/release_policy.yaml]
+      runtime_keys: []
+    stereo_evidence:
+      config_paths: [project.schema_version, stereo_evidence, release_policy]
+      resources: [config/release_policy.yaml]
+      runtime_keys: [rdkit]
+    structure_state_machine:
+      config_paths: [project.schema_version, structure_state_machine, release_policy]
+      resources: [config/release_policy.yaml]
+      runtime_keys: [molscribe, codex_multimodal_reviewer, rdkit]
     reaction_graph:
-      config_paths: [project.schema_version]
+      config_paths: [project.schema_version, release_policy]
       resources: [config/release_policy.yaml, config/entity_registry.yaml]
       runtime_keys: []
     exporter:
@@ -68,9 +103,12 @@ cache_policy:
       runtime_keys: []
   change_sources:
     pdf: [document_parser]
-    mineru_layout: [semantic_parser, topology_parser]
-    selected_crop: [ocsr]
+    mineru_layout: [semantic_parser, paper_evidence_index, topology_parser]
+    selected_crop: [ocsr, candidate_evidence, evidence_arbitration]
     arbitrated_smiles: [validator]
-    visual_review: [reaction_graph]
+    ai_vision_structure_proposal: [validator, structure_state_machine]
+    visual_review: [structure_identity, stereo_evidence, structure_state_machine]
+    si_text_or_layout: [paper_evidence_index, stereo_evidence]
+    stereo_evidence: [reaction_graph]
     conditions: [reaction_graph]
     csv_format_config: [exporter]

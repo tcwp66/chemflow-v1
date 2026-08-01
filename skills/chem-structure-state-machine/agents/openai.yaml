@@ -1,0 +1,4 @@
+interface:
+  display_name: "Chem Structure State Machine"
+  short_description: "Autonomous extraction with source recovery"
+  default_prompt: "Use $chem-structure-state-machine to extract one chemistry paper, recover missing source evidence, run independent structure review, and deliver evidence-bound results."

@@ -59,7 +59,7 @@ STRUCTURE_OBJECT_SCHEMA: dict[str, Any] = {
         "detection_source": {"type": "string", "minLength": 1},
         "raw_score": {"type": ["number", "null"]},
         "label_candidates": {"type": "array", "items": LABEL_CANDIDATE_SCHEMA},
-        "label_status": {"enum": ["LABEL_RESOLVED", "LABEL_UNRESOLVED", "LABEL_MAPPING_CONFLICT"]},
+        "label_status": {"enum": ["LABEL_RESOLVED", "LABEL_PRESENT", "LABEL_NOT_PRESENT", "LABEL_NOT_APPLICABLE", "LABEL_UNRESOLVED", "LABEL_CONFLICT", "LABEL_MAPPING_CONFLICT"]},
         "evidence_refs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
         "status": {"enum": ["OBJECT_DETECTED", "REVIEW_REQUIRED"]},
     },

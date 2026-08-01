@@ -12,7 +12,8 @@ from PIL import Image
 from chem_workflow.io import sha256_file
 
 
-_DISPLAY_REF = re.compile(r"\b(?:(?:Scheme|Figure|Fig\.)\s*\d+[A-Za-z]?)\b", re.I)
+_DISPLAY_REF = re.compile(r"\b(?:(?:Scheme|Figure|Fig\.|Table)\s*\d+[A-Za-z]?)\b", re.I)
+_MODEL_INPUT_MAX_DIMENSION = 2048
 
 
 @dataclass(frozen=True)
@@ -120,12 +121,45 @@ def _render_crop(*, page: dict[str, Any], figure_bbox: tuple[float, float, float
         return crop.width, crop.height
 
 
-def resolve_figures(layout: dict[str, Any], output_dir: Path) -> tuple[list[SourceFigure], list[dict[str, object]]]:
-    """Build Figure inputs from public layout fields only.
+def _bounded_model_input(*, source: Path, target: Path) -> tuple[Path, int, int]:
+    """Materialize an auditable bounded derivative for visual-model inference.
 
-    Direct MinerU figure images are preferred.  When absent, the canonical page
-    bbox is deterministically cropped from the rendered page and kept as a
-    stage artifact.  No raw MinerU private file is opened.
+    High-DPI page crops and full-page semantic targets can exceed the practical
+    image budget of local topology models.  The bounded derivative is a
+    deterministic model input only: the public source page, canonical page
+    bbox, source artifact, and normalized downstream geometry are unchanged.
+    ``target`` is written only when resampling is necessary, so normal inputs
+    retain their original image path and hash.
+    """
+
+    with Image.open(source) as opened:
+        image = opened.convert("RGB")
+        width, height = image.size
+        longest_edge = max(width, height)
+        if longest_edge <= _MODEL_INPUT_MAX_DIMENSION:
+            return source, width, height
+        scale = _MODEL_INPUT_MAX_DIMENSION / longest_edge
+        resized_size = (max(1, round(width * scale)), max(1, round(height * scale)))
+        resized = image.resize(resized_size, Image.Resampling.LANCZOS)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(".resized.tmp.png")
+        resized.save(temporary, format="PNG")
+        temporary.replace(target)
+        return target, *resized_size
+
+
+def resolve_figures(
+    layout: dict[str, Any], output_dir: Path, *, prefer_rendered_page_crops: bool = False
+) -> tuple[list[SourceFigure], list[dict[str, object]]]:
+    """Build visual-reaction inputs from public Figure and Table blocks only.
+
+    A reaction scene may be an ordinary Scheme/Figure or the reaction template
+    embedded in an optimization/scope Table.  Both public MinerU block classes
+    are therefore eligible.  Direct MinerU images are preferred by default; a
+    caller may explicitly request a deterministic crop from the public rendered
+    page.  This is an image-input choice only: the same public block bbox,
+    caption, page, and source hash are retained.  No raw MinerU private file is
+    opened.
     """
 
     figures: list[SourceFigure] = []
@@ -133,7 +167,8 @@ def resolve_figures(layout: dict[str, Any], output_dir: Path) -> tuple[list[Sour
     for page in layout.get("pages", []):
         if not isinstance(page, dict):
             continue
-        for block in page.get("figure_blocks", []):
+        visual_blocks = [*page.get("figure_blocks", []), *page.get("table_blocks", [])]
+        for block in visual_blocks:
             if not isinstance(block, dict):
                 continue
             figure_id = block.get("block_id")
@@ -153,7 +188,11 @@ def resolve_figures(layout: dict[str, Any], output_dir: Path) -> tuple[list[Sour
             image_path = Path(image_path_value) if isinstance(image_path_value, str) else None
             image_origin = "MINERU_FIGURE_IMAGE"
             try:
-                if image_path is None or not image_path.is_file():
+                if prefer_rendered_page_crops:
+                    image_origin = "PAGE_BBOX_CROP"
+                    image_path = output_dir / "figure_crops" / f"{figure_id}.png"
+                    width, height = _render_crop(page=page, figure_bbox=bbox, target=image_path)
+                elif image_path is None or not image_path.is_file():
                     if image_path is not None:
                         issues.append(
                             {
@@ -176,14 +215,18 @@ def resolve_figures(layout: dict[str, Any], output_dir: Path) -> tuple[list[Sour
                     code, message, details = "FIGURE_IMAGE_INVALID", "MinerU figure image cannot be opened.", {"image_path": str(image_path)}
                 issues.append({"code": code, "message": message, "severity": "WARNING", "details": details})
                 continue
+            model_path, width, height = _bounded_model_input(
+                source=image_path,
+                target=output_dir / "model_bounded_inputs" / f"{figure_id}.png",
+            )
             caption_ids, caption_text, refs = _captions_for(page, figure_id)
             figures.append(
                 SourceFigure(
                     figure_id=figure_id,
                     page_number=page_number,
                     page_bbox=bbox,
-                    image_path=image_path.resolve(),
-                    image_sha256=sha256_file(image_path),
+                    image_path=model_path.resolve(),
+                    image_sha256=sha256_file(model_path),
                     image_width=width,
                     image_height=height,
                     image_origin=image_origin,
@@ -194,3 +237,71 @@ def resolve_figures(layout: dict[str, Any], output_dir: Path) -> tuple[list[Sour
                 )
             )
     return figures, issues
+
+
+def resolve_semantic_page_target(
+    *,
+    layout: dict[str, Any],
+    page_number: int,
+    figure_id: str,
+    figure_refs: tuple[str, ...],
+    output_dir: Path,
+) -> SourceFigure:
+    """Materialize one full-page, semantics-addressed visual search target.
+
+    MinerU can split a multi-panel Scheme unevenly and occasionally omit the
+    panel that contains the numbered reaction template.  Once text semantics
+    has an explicit labelled event, the bounded *page* is a public, auditable
+    fallback search region.  It is intentionally not a guessed subpanel: the
+    later visual label gate must still locate every printed participant label
+    uniquely before any scene exists.
+    """
+
+    page = next(
+        (item for item in layout.get("pages", []) if isinstance(item, dict) and item.get("page_number") == page_number),
+        None,
+    )
+    if not isinstance(page, dict):
+        raise FigureInputError(
+            "SEMANTIC_TARGET_PAGE_MISSING",
+            "A semantic reaction target references a page absent from document_layout.json.",
+            {"page_number": page_number, "figure_id": figure_id},
+        )
+    try:
+        width, height = float(page["width"]), float(page["height"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise FigureInputError(
+            "SEMANTIC_TARGET_PAGE_DIMENSIONS_MISSING",
+            "A semantic reaction target requires public canonical page dimensions.",
+            {"page_number": page_number, "figure_id": figure_id},
+        ) from exc
+    if width <= 0 or height <= 0:
+        raise FigureInputError(
+            "SEMANTIC_TARGET_PAGE_DIMENSIONS_INVALID",
+            "A semantic reaction target has invalid public canonical page dimensions.",
+            {"page_number": page_number, "figure_id": figure_id, "width": width, "height": height},
+        )
+    target = output_dir / "semantic_page_targets" / f"{figure_id}.png"
+    _render_crop(
+        page=page,
+        figure_bbox=(0.0, 0.0, width, height),
+        target=target,
+    )
+    model_path, rendered_width, rendered_height = _bounded_model_input(
+        source=target,
+        target=output_dir / "model_bounded_inputs" / f"{figure_id}.png",
+    )
+    return SourceFigure(
+        figure_id=figure_id,
+        page_number=page_number,
+        page_bbox=(0.0, 0.0, width, height),
+        image_path=model_path.resolve(),
+        image_sha256=sha256_file(model_path),
+        image_width=rendered_width,
+        image_height=rendered_height,
+        image_origin="PAGE_BBOX_CROP",
+        caption_block_ids=(),
+        caption_text=(),
+        figure_refs=figure_refs,
+        source_block={"block_id": figure_id, "source_type": "SEMANTIC_PAGE_TARGET"},
+    )

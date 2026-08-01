@@ -43,6 +43,17 @@ CONTEXT_REGION_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+REACTION_PARTICIPATION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["reaction_id", "reaction_role", "evidence_refs"],
+    "properties": {
+        "reaction_id": {"type": "string", "minLength": 1},
+        "reaction_role": {"enum": ["reactant", "product", "unknown"]},
+        "evidence_refs": {"type": "array", "items": {"type": "string"}},
+    },
+    "additionalProperties": False,
+}
+
 SEGMENT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": [
@@ -81,6 +92,10 @@ SEGMENT_SCHEMA: dict[str, Any] = {
         "figure_object_id": {"type": ["string", "null"]},
         "reaction_id": {"type": ["string", "null"]},
         "reaction_role": {"enum": ["reactant", "product", "unknown"]},
+        "reaction_participations": {
+            "type": "array",
+            "items": REACTION_PARTICIPATION_SCHEMA,
+        },
         "compound_label": {"type": ["string", "null"]},
         "raw_mask_path": {"type": "string", "minLength": 1},
         "expanded_mask_path": {"type": "string", "minLength": 1},
@@ -105,11 +120,11 @@ SEGMENT_SCHEMA: dict[str, Any] = {
         "coordinate_system": {"const": "FIGURE_IMAGE_PX_TOP_LEFT"},
         "detection_score": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
         "alignment_confidence": {"type": "number", "minimum": 0, "maximum": 1},
-        "alignment_status": {"enum": ["OBJECT_ALIGNMENT_CONFIRMED", "OBJECT_ALIGNMENT_CONFLICT"]},
+        "alignment_status": {"enum": ["OBJECT_ALIGNMENT_CONFIRMED", "AI_SCENE_GEOMETRY_CONFIRMED", "OBJECT_ALIGNMENT_CONFLICT"]},
         "alignment_candidates": {"type": "array", "items": ALIGNMENT_CANDIDATE_SCHEMA},
         "context_regions": {"type": "array", "items": CONTEXT_REGION_SCHEMA},
         "classifier_hints": {"type": "array", "items": {"type": "string"}},
-        "segment_status": {"enum": ["SEGMENT_DETECTED", "OBJECT_ALIGNMENT_CONFIRMED", "OBJECT_ALIGNMENT_CONFLICT", "REVIEW_REQUIRED"]},
+        "segment_status": {"enum": ["SEGMENT_DETECTED", "OBJECT_ALIGNMENT_CONFIRMED", "AI_SCENE_GEOMETRY_CONFIRMED", "OBJECT_ALIGNMENT_CONFLICT", "REVIEW_REQUIRED"]},
         "provenance_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
     },
     "additionalProperties": False,
@@ -124,6 +139,8 @@ STRUCTURE_SEGMENT_SCHEMA = artifact_schema(
             "source_layout_path",
             "source_topology_path",
             "source_mapping_path",
+            "source_reaction_scene_path",
+            "source_ai_scene_plan_path",
             "segment_output_path",
             "segmenter_version",
             "candidate_backend",
@@ -138,6 +155,8 @@ STRUCTURE_SEGMENT_SCHEMA = artifact_schema(
             "source_layout_path": {"type": ["string", "null"]},
             "source_topology_path": {"type": ["string", "null"]},
             "source_mapping_path": {"type": ["string", "null"]},
+            "source_reaction_scene_path": {"type": ["string", "null"]},
+            "source_ai_scene_plan_path": {"type": ["string", "null"]},
             "segment_output_path": {"type": ["string", "null"]},
             "segmenter_version": {"type": "string", "minLength": 1},
             "candidate_backend": {"type": "object"},

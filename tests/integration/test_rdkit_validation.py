@@ -84,6 +84,36 @@ def test_hydrogenation_validates_individual_structures_and_bond_order_change(tmp
     assert Path(result.artifact["data"]["outputs"]["rdkit_validation_report"]).is_file()
 
 
+def test_formal_mapping_keeps_arrow_only_topology_out_of_reaction_validation(tmp_path, default_config) -> None:
+    """A physical arrow is audit evidence, not a Graph candidate by itself."""
+
+    structures = [_resolved("structure-2a", "2a", "C=CC"), _resolved("structure-3a", "3a", "CCC")]
+    topology = [{"reaction_id": "topology-arrow-only", "reactant_object_ids": ["obj-2a"], "product_object_ids": ["obj-3a"], "evidence_refs": ["topology-evidence"]}]
+    mappings = [
+        {"figure_object_id": "obj-2a", "compound_label": "2a", "reaction_role": "REACTANT"},
+        {"figure_object_id": "obj-3a", "compound_label": "3a", "reaction_role": "PRODUCT"},
+    ]
+    events = [{"event_id": "text-hydrogenation", "reaction_type": "hydrogenation", "evidence_refs": ["text-evidence"]}]
+    paths = _write_inputs(tmp_path, structures=structures, topology_reactions=topology, mappings=mappings, reaction_events=events)
+    mapping = json.loads(paths["mapping"].read_text(encoding="utf-8"))
+    mapping["document_status"] = "REVIEW_REQUIRED"
+    mapping["provisional_reactions"] = [
+        {
+            "topology_reaction_id": "topology-arrow-only",
+            "text_event_id": None,
+            "scene_kind": "TOPOLOGY_ASSISTED",
+            "status": "REVIEW_REQUIRED",
+            "semantic_role_evidence": {"status": "ROLE_UNRESOLVED"},
+        }
+    ]
+    paths["mapping"].write_text(json.dumps(mapping), encoding="utf-8")
+
+    result = _run(tmp_path, default_config, paths)
+
+    assert result.status is ModuleStatus.SUCCESS
+    assert result.artifact["data"]["validated_reactions"] == []
+
+
 def test_parse_failure_pb_dummy_and_unapproved_selection_are_explicitly_withheld(tmp_path, default_config) -> None:
     structures = [
         _resolved("structure-bad", "bad", "C("),
@@ -125,6 +155,25 @@ def test_salt_is_preserved_as_valid_multicomponent_not_deleted(tmp_path, default
     assert row["release_connectivity"] is True
 
 
+def test_source_bound_ai_candidate_enters_the_same_rdkit_validation_path_as_primary_ocsr(tmp_path, default_config) -> None:
+    structure = _resolved("structure-ai", "2a", "CCO")
+    structure.update(
+        {
+            "selection_source": "AI_PROPOSED",
+            "comparison_status": "AI_VISION_RDKIT_PARSE_PASS",
+            "human_review_status": "NOT_REVIEWED",
+            "release_to_final": False,
+        }
+    )
+    result = _run(tmp_path, default_config, _write_inputs(tmp_path, structures=[structure]))
+    row = result.artifact["data"]["validated_structures"][0]
+    assert result.status is ModuleStatus.SUCCESS
+    assert row["input_gate_status"] == "ACCEPTED"
+    assert row["validation_status"] == "STRUCTURE_VALID"
+    assert row["original_smiles"] == "CCO"
+    assert row["source_review_status"] == "NOT_REVIEWED"
+
+
 def test_stereo_is_a_separate_release_gate_and_connected_isomers_normalize_independently(tmp_path, default_config) -> None:
     structures = [
         _resolved("structure-left", "left", "F[C@H](Cl)Br", stereo="MATCH"),
@@ -146,6 +195,22 @@ def test_stereo_is_a_separate_release_gate_and_connected_isomers_normalize_indep
     assert by_id["structure-cu"]["release_to_graph"] is False
 
 
+def test_nonstereogenic_structure_does_not_inherit_unresolved_arbitration_status(tmp_path, default_config) -> None:
+    result = _run(
+        tmp_path,
+        default_config,
+        _write_inputs(
+            tmp_path,
+            structures=[_resolved("structure-nonstereo", "nonstereo", "Cc1ccccc1", stereo="UNRESOLVED")],
+        ),
+    )
+    row = result.artifact["data"]["validated_structures"][0]
+    assert row["validation_status"] == "STRUCTURE_VALID"
+    assert row["stereo_status"] == "STEREO_NOT_APPLICABLE"
+    assert row["release_connectivity"] is True
+    assert row["release_stereo"] is True
+
+
 def test_structure_checkpoint_reuses_unchanged_selected_evidence(tmp_path, default_config) -> None:
     paths = _write_inputs(tmp_path, structures=[_resolved("structure-cache", "cache", "CCO")])
     first = _run(tmp_path, default_config, paths)
@@ -154,3 +219,20 @@ def test_structure_checkpoint_reuses_unchanged_selected_evidence(tmp_path, defau
     assert second.status is ModuleStatus.SUCCESS
     report = json.loads(Path(second.artifact["data"]["outputs"]["rdkit_validation_report"]).read_text(encoding="utf-8"))
     assert report["counts"]["checkpoint_hit_count"] == 1
+
+
+def test_structure_only_validation_records_unavailable_optional_context(tmp_path, default_config) -> None:
+    paths = _write_inputs(tmp_path, structures=[_resolved("structure-only", "only", "CCO")])
+    result = RdkitChemicalValidator(
+        RdkitValidationSettings(resolved_structures_path=paths["resolved"]),
+        provider=_provider(),
+    ).run(
+        context=RunContext("rdkit-structure-only", tmp_path / "structure-only-run", default_config),
+        dependencies={},
+        input_fingerprint="fixture",
+    )
+    assert result.status is ModuleStatus.SUCCESS
+    data = result.artifact["data"]
+    assert data["source_reaction_topology_path"] == "unavailable"
+    assert data["source_multimodal_mapping_path"] == "unavailable"
+    assert data["source_chemical_semantics_path"] == "unavailable"

@@ -16,9 +16,20 @@ class AhoCsvExportModule(BaseModule):
     stage_id = "aho_csv_exporter"
     schema_name = AHO_CSV_EXPORT_SCHEMA_NAME
     output_schema = AHO_CSV_EXPORT_SCHEMA
+    public_artifact_filename = "aho_csv_export_payload.json"
+    public_envelope_filename = "aho_csv_export.json"
 
     def empty_data(self) -> dict:
         return {
-            "outputs": {"aho_dataset_csv": "unavailable", "provenance_csv": "unavailable", "report_json": "unavailable", "blocked_records_json": "unavailable"},
-            "report": {}, "blocked_records": [], "status_summary": {"EXPORTED": 0, "BLOCKED": 0, "DUPLICATE_REMOVED": 0},
+            "exporter_version": "unavailable",
+            "outputs": {
+                "aho_dataset_csv": "unavailable",
+                "provenance_csv": "unavailable",
+                "report_json": "unavailable",
+                "blocked_records_json": "unavailable",
+                "delivery_rows_jsonl": "unavailable",
+                "delivery_manifest_json": "unavailable",
+            },
+            "report": {}, "blocked_records": [],
+            "status_summary": {"EXPORTED": 0, "BLOCKED": 0, "DUPLICATE_REMOVED": 0, "SEALED_ROWS": 0},
         }

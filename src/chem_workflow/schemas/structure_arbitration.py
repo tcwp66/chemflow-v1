@@ -13,6 +13,9 @@ COMPARISON_STATUS = [
     "DUAL_OCSR_ISOMORPHIC_PASS",
     "DUAL_OCSR_CONFLICT",
     "SINGLE_VALID_CANDIDATE",
+    "SINGLE_PRIMARY_RDKIT_PARSE_PASS",
+    "AI_VISION_RDKIT_PARSE_PASS",
+    "SECONDARY_MODEL_REQUIRED",
     "OCSR_BOTH_FAILED",
     "STEREO_CONFLICT",
     "CROP_GATE_REVIEW",
@@ -20,8 +23,20 @@ COMPARISON_STATUS = [
     "REVIEW_REQUIRED",
 ]
 
+# Deterministic RDKit graph facts, separate from the legacy release decision
+# vocabulary above.  A graph status never selects a candidate by itself.
+CANDIDATE_GRAPH_STATUS = [
+    "DUAL_CANDIDATE_GRAPH_AGREEMENT",
+    "DUAL_CANDIDATE_CONNECTIVITY_AGREEMENT_STEREO_CONFLICT",
+    "DUAL_CANDIDATE_GRAPH_CONFLICT",
+    "SINGLE_CANDIDATE_AVAILABLE",
+    "NO_VALID_CANDIDATE",
+    "NOT_EVALUATED",
+]
+
 AI_REVIEW_STATUS = [
     "NOT_REQUESTED",
+    "AI_AUDIT_REQUESTED",
     "AI_SELECTED_A",
     "AI_SELECTED_B",
     "AI_BOTH_EQUIVALENT",
@@ -35,7 +50,7 @@ BACKRENDER_STATUS = ["NOT_REQUESTED", "BACKRENDER_REVIEW_PASS", "BACKRENDER_REVI
 
 AI_REVIEW_RECORD_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "required": ["structure_id", "review_status", "used_for_release", "candidate_labels", "action", "confidence", "visible_evidence", "mismatch_locations", "notes", "review_image_path"],
+    "required": ["structure_id", "review_status", "used_for_release", "candidate_labels", "action", "confidence", "visible_evidence", "mismatch_locations", "notes", "review_image_path", "proposal_raw_smiles_sha256", "proposal_source_image_sha256", "proposal_structure_completeness"],
     "properties": {
         "structure_id": {"type": "string", "minLength": 1},
         "review_status": {"enum": AI_REVIEW_STATUS},
@@ -47,6 +62,12 @@ AI_REVIEW_RECORD_SCHEMA: dict[str, Any] = {
         "mismatch_locations": {"type": "array", "items": {"type": "string"}},
         "notes": {"type": ["string", "null"]},
         "review_image_path": {"type": ["string", "null"]},
+        # The raw proposal itself is retained only on the resolved candidate
+        # path.  This audit record deliberately stores its digest and the
+        # exact source asset binding instead of duplicating a molecular graph.
+        "proposal_raw_smiles_sha256": {"type": ["string", "null"], "minLength": 64, "maxLength": 64},
+        "proposal_source_image_sha256": {"type": ["string", "null"], "minLength": 64, "maxLength": 64},
+        "proposal_structure_completeness": {"type": ["string", "null"]},
     },
     "additionalProperties": False,
 }
@@ -92,6 +113,7 @@ RESOLVED_STRUCTURE_ITEM_SCHEMA: dict[str, Any] = {
         "candidate_a_id",
         "candidate_b_id",
         "comparison_status",
+        "candidate_graph_status",
         "selected_candidate_id",
         "selected_smiles",
         "canonical_smiles",
@@ -105,6 +127,9 @@ RESOLVED_STRUCTURE_ITEM_SCHEMA: dict[str, Any] = {
         "release_to_final",
         "evidence_refs",
         "decision_reasons",
+        "secondary_escalation_required",
+        "secondary_escalation_reasons",
+        "secondary_model_status",
     ],
     "properties": {
         "structure_id": {"type": "string", "minLength": 1},
@@ -114,10 +139,21 @@ RESOLVED_STRUCTURE_ITEM_SCHEMA: dict[str, Any] = {
         "candidate_a_id": {"type": ["string", "null"]},
         "candidate_b_id": {"type": ["string", "null"]},
         "comparison_status": {"enum": COMPARISON_STATUS},
+        "candidate_graph_status": {"enum": CANDIDATE_GRAPH_STATUS},
         "selected_candidate_id": {"type": ["string", "null"]},
         "selected_smiles": {"type": ["string", "null"]},
         "canonical_smiles": {"type": ["string", "null"]},
-        "selection_source": {"enum": ["DUAL_OCSR", "AI_SELECTED", "AI_PROPOSED", "NONE"]},
+        "selection_source": {
+            "enum": [
+                "DUAL_OCSR",
+                "MOLSCRIBE_PRIMARY",
+                "AI_SELECTED",
+                "AI_PROPOSED",
+                "AI_STRUCTURE_GENERATOR",
+                "LOCAL_REPAIR",
+                "NONE",
+            ]
+        },
         "rdkit_parse_pass": {"type": "boolean"},
         "connectivity_pass": {"type": "boolean"},
         "stereo_status": {"enum": ["MATCH", "CONFLICT", "UNRESOLVED", "NOT_EVALUATED"]},
@@ -127,6 +163,27 @@ RESOLVED_STRUCTURE_ITEM_SCHEMA: dict[str, Any] = {
         "release_to_final": {"type": "boolean"},
         "evidence_refs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
         "decision_reasons": {"type": "array", "items": {"type": "string"}},
+        "secondary_escalation_required": {"type": "boolean"},
+        "secondary_escalation_reasons": {"type": "array", "items": {"type": "string"}},
+        "secondary_model_status": {"enum": ["NOT_REQUESTED", "SECONDARY_MODEL_AVAILABLE", "SECONDARY_MODEL_UNAVAILABLE", "SECONDARY_MODEL_DISABLED_BY_POLICY"]},
+        "stereo_cip_targets": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["source_locant", "atom_index", "descriptor", "evidence_refs"],
+                "properties": {
+                    "source_locant": {"type": "string", "minLength": 1},
+                    "atom_index": {"type": "integer", "minimum": 0},
+                    "descriptor": {"enum": ["R", "S"]},
+                    "evidence_refs": {
+                        "type": "array",
+                        "items": {"type": "string", "minLength": 1},
+                        "minItems": 1,
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
     },
     "additionalProperties": False,
 }
@@ -142,8 +199,15 @@ STRUCTURE_ARBITRATION_SCHEMA = artifact_schema(
             "source_ocsr_candidates_path",
             "source_topology_path",
             "source_mapping_path",
+            "source_reaction_scene_path",
             "source_symbol_definitions_path",
             "source_symbol_observations_path",
+            "source_ai_vision_proposals_path",
+            "source_ai_vision_proposals_sha256",
+            "source_ai_vision_receipt_paths",
+            "source_ai_vision_receipt_sha256",
+            "source_ai_vision_abbreviation_registry_path",
+            "source_ai_vision_abbreviation_registry_sha256",
             "outputs",
             "rdkit_backend",
             "resolved_structures",
@@ -157,14 +221,22 @@ STRUCTURE_ARBITRATION_SCHEMA = artifact_schema(
             "source_ocsr_candidates_path": {"type": ["string", "null"]},
             "source_topology_path": {"type": ["string", "null"]},
             "source_mapping_path": {"type": ["string", "null"]},
+            "source_reaction_scene_path": {"type": ["string", "null"]},
             "source_symbol_definitions_path": {"type": ["string", "null"]},
             "source_symbol_observations_path": {"type": ["string", "null"]},
+            "source_ai_vision_proposals_path": {"type": ["string", "null"]},
+            "source_ai_vision_proposals_sha256": {"type": ["string", "null"], "minLength": 64, "maxLength": 64},
+            "source_ai_vision_receipt_paths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "source_ai_vision_receipt_sha256": {"type": "array", "items": {"type": "string", "minLength": 64, "maxLength": 64}},
+            "source_ai_vision_abbreviation_registry_path": {"type": ["string", "null"]},
+            "source_ai_vision_abbreviation_registry_sha256": {"type": ["string", "null"], "minLength": 64, "maxLength": 64},
             "outputs": {
                 "type": "object",
-                "required": ["structure_arbitration", "ai_structure_review", "backrender_review", "resolved_structures", "review_queue"],
+                "required": ["structure_arbitration", "ai_structure_review", "ai_vision_proposal_requests", "backrender_review", "resolved_structures", "review_queue"],
                 "properties": {
                     "structure_arbitration": {"type": "string", "minLength": 1},
                     "ai_structure_review": {"type": "string", "minLength": 1},
+                    "ai_vision_proposal_requests": {"type": "string", "minLength": 1},
                     "backrender_review": {"type": "string", "minLength": 1},
                     "resolved_structures": {"type": "string", "minLength": 1},
                     "review_queue": {"type": "string", "minLength": 1},

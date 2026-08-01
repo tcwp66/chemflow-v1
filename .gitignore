@@ -1,11 +1,15 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.pytest-*/
+.test-tmp*/
 .coverage
 .venv/
 dist/
 build/
 *.egg-info/
+tmp/
+sources/
 
 # Immutable local model artifacts.  Model locations, versions, and SHA-256
 # values are captured per-run in environment manifests, not committed.
@@ -16,3 +20,17 @@ runs/*
 !runs/.gitkeep
 var/models/
 var/cache/
+var/
+
+# Paper-specific direct-delivery decisions and request bundles are local
+# evidence artifacts, not reusable workflow source.
+config/*_codex_direct_decisions*.json
+config/*_direct_ocsr_requests.jsonl
+tools/rebuild_*_direct_delivery*.py
+
+# Local session handoff notes may contain workstation paths and run IDs.
+CURRENT_SESSION_HANDOFF.md
+
+# Local paper-derived MinerU replay data is not published; public tests use
+# the synthetic MinerU 3.4.3 compatibility fixture instead.
+tests/fixtures/mineru_3_4_3/guan_p4/

@@ -215,6 +215,57 @@ def role_objects_for_arrow(
     return [object_id for rank, object_id in ranked if rank <= best + 0.22]
 
 
+def arrow_lane_reactants_for_arrow(
+    *,
+    structures: list[dict[str, object]],
+    arrow_bbox: tuple[float, float, float, float],
+    direction: str,
+    figure: SourceFigure,
+    excluded_object_ids: set[str] | None = None,
+) -> list[str]:
+    """Return uniquely arrow-associated co-reactant structures.
+
+    A reagent structure may be printed above or below an arrow rather than on
+    its tail side. It remains a reactant only when its bbox projects into the
+    physical arrow lane and is uniquely local to that arrow. A structure on a
+    product/reactant side, or an object merely near the Figure row, never
+    qualifies through this path.
+    """
+
+    excluded = excluded_object_ids or set()
+    horizontal = direction in {"LEFT_TO_RIGHT", "RIGHT_TO_LEFT"}
+    if not horizontal and direction not in {"TOP_TO_BOTTOM", "BOTTOM_TO_TOP"}:
+        return []
+    axis0, axis1 = (arrow_bbox[0], arrow_bbox[2]) if horizontal else (arrow_bbox[1], arrow_bbox[3])
+    cross0, cross1 = (arrow_bbox[1], arrow_bbox[3]) if horizontal else (arrow_bbox[0], arrow_bbox[2])
+    axis_length = max(1.0, axis1 - axis0)
+    figure_cross = float(figure.image_height if horizontal else figure.image_width)
+    ranks: list[tuple[float, str]] = []
+    for structure in structures:
+        object_id = str(structure["structure_object_id"])
+        if object_id in excluded:
+            continue
+        box = tuple(float(value) for value in structure["bbox"])
+        object_axis0, object_axis1 = (box[0], box[2]) if horizontal else (box[1], box[3])
+        object_cross0, object_cross1 = (box[1], box[3]) if horizontal else (box[0], box[2])
+        object_axis_length = max(1.0, object_axis1 - object_axis0)
+        projection = max(0.0, min(axis1, object_axis1) - max(axis0, object_axis0))
+        if projection < min(object_axis_length * 0.35, axis_length * 0.10):
+            continue
+        if not (object_cross1 <= cross0 or object_cross0 >= cross1):
+            continue
+        cross_gap = max(cross0 - object_cross1, object_cross0 - cross1, 0.0)
+        if cross_gap > min(figure_cross * 0.30, max(axis_length * 0.50, object_axis_length * 0.75)):
+            continue
+        axis_offset = abs((object_axis0 + object_axis1 - axis0 - axis1) / 2.0)
+        ranks.append((cross_gap / axis_length + axis_offset / axis_length, object_id))
+    if not ranks:
+        return []
+    ranks.sort()
+    best = ranks[0][0]
+    return [object_id for rank, object_id in ranks if rank <= best + 0.12]
+
+
 def nearest_condition_ids(
     *,
     condition_regions: list[dict[str, object]],

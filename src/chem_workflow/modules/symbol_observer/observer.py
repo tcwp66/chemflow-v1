@@ -23,6 +23,7 @@ from chem_workflow.modules.symbol_observer.geometry import (
 from chem_workflow.modules.symbol_observer.ocr_adapter import (
     DisabledSymbolOcrAdapter,
     JsonCommandSymbolOcrAdapter,
+    PersistentJsonlSymbolOcrAdapter,
     SymbolOcrProvider,
 )
 from chem_workflow.schemas.symbol_observation import SCHEMA_NAME, SYMBOL_OBSERVATIONS_SCHEMA
@@ -118,7 +119,9 @@ class SymbolVisualObserver(BaseModule):
     def __init__(self, settings: SymbolObservationSettings, *, ocr_provider: SymbolOcrProvider | None = None) -> None:
         self.settings = settings
         self.ocr_provider = ocr_provider or (
-            JsonCommandSymbolOcrAdapter(settings.ocr_command, settings.ocr_timeout_seconds)
+            PersistentJsonlSymbolOcrAdapter(settings.ocr_command, settings.ocr_timeout_seconds)
+            if "--serve" in settings.ocr_command
+            else JsonCommandSymbolOcrAdapter(settings.ocr_command, settings.ocr_timeout_seconds)
             if settings.ocr_command
             else DisabledSymbolOcrAdapter()
         )
@@ -300,6 +303,9 @@ class SymbolVisualObserver(BaseModule):
                 if status == "GEOMETRY_REQUIRED":
                     unresolved.append({"observation_id": record["observation_id"], "segment_id": record["segment_id"], "figure_id": figure_id, "status": status, "reason": "ENDPOINT_OR_STRUCTURE_BINDING_AMBIGUOUS"})
 
+        close_ocr = getattr(self.ocr_provider, "close", None)
+        if callable(close_ocr):
+            close_ocr()
         summary = Counter(str(item["geometry_status"]) for item in records)
         configured_failures = [row for row in backend_rows if row.get("status") not in {"CANDIDATES_AVAILABLE", "NO_TEXT"}]
         if not records and configured_failures:

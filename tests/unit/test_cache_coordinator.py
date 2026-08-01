@@ -18,11 +18,34 @@ def test_policy_declares_exact_invalidation_closures(default_config) -> None:
 
     assert coordinator.invalidation_plan(["pdf"])["invalidated_stages"] == list(STAGE_ORDER)
     assert coordinator.invalidation_plan(["csv_format_config"])["invalidated_stages"] == ["exporter"]
-    assert coordinator.invalidation_plan(["selected_crop"])["invalidated_stages"] == [
+    assert coordinator.invalidation_plan(["si_text_or_layout"])["invalidated_stages"] == [
+        "paper_evidence_index",
+        "reaction_scene",
+        "ai_scene_planner",
+        "structure_segmenter",
+        "crop_qc",
         "ocsr",
+        "candidate_evidence",
+        "evidence_arbitration",
         "structure_resolver",
         "validator",
         "visual_structure_reviewer",
+        "structure_identity",
+        "stereo_evidence",
+        "structure_state_machine",
+        "reaction_graph",
+        "exporter",
+    ]
+    assert coordinator.invalidation_plan(["selected_crop"])["invalidated_stages"] == [
+        "ocsr",
+        "candidate_evidence",
+        "evidence_arbitration",
+        "structure_resolver",
+        "validator",
+        "visual_structure_reviewer",
+        "structure_identity",
+        "stereo_evidence",
+        "structure_state_machine",
         "reaction_graph",
         "exporter",
     ]

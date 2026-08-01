@@ -1,10 +1,31 @@
 # Candidate-layer defaults.  This file documents the real OCSR boundary; it
 # intentionally contains no reaction, structure-validation, or selection rule.
 ocsr:
+  # Production OCSR uses MolScribe only. Deterministic risk signals are
+  # retained for the downstream RDKit and source-versus-backrender visual gate.
+  mode: molscribe_only_with_human_review
+  primary_model: molscribe
+  secondary_model: disabled_by_policy
+  molscribe_confidence_threshold: 0.65
   molscribe_variants: [RGB, GRAY, DENOISE]
-  decimer_image_transformer_variants: [RGB]
   max_segment_workers: 1
   parallel_models: true
   model_timeout_seconds: 180
   retry_count: 1
   cache_version: 3
+  # Shared, deterministic OCSR input contract.  Crop QC only reports this
+  # preflight; the OCSR stage performs the declared PDF-local adaptive render.
+  input_policy:
+    min_long_edge_px: 1200
+    target_long_edge_px: 1400
+    min_short_edge_px: 400
+    min_margin_px: 90
+    min_bond_length_px: 18
+    min_stroke_width_px: 1.2
+    min_render_dpi: 600
+    max_render_dpi: 1800
+    dpi_step: 50
+    max_total_pixels: 12000000
+    max_attempts: 4
+    # Figure-coordinate registration tolerance, scaled per local PDF clip.
+    mask_dilation_px: 1

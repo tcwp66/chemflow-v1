@@ -11,8 +11,12 @@ class CropQcModule(BaseModule):
         return {
             "document_id": "unavailable",
             "source_segments_path": None,
+            "source_figure_labels_path": None,
+            "source_scope_cards_path": None,
+            "source_scope_card_result_bindings_v2_path": None,
+            "source_reaction_scene_path": None,
             "qc_output_path": None,
-            "qc_version": "crop-quality-gate-1.0.0",
+            "qc_version": "crop-quality-gate-with-mask-integrity-1.3.0",
             "crops": [],
             "unresolved_objects": [],
             "status_summary": {},

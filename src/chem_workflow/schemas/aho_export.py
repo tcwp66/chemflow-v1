@@ -13,16 +13,26 @@ AHO_CSV_EXPORT_SCHEMA: dict[str, Any] = artifact_schema(
     AHO_CSV_EXPORT_SCHEMA_NAME,
     {
         "type": "object",
-        "required": ["outputs", "report", "blocked_records", "status_summary"],
+        "required": ["exporter_version", "outputs", "report", "blocked_records", "status_summary"],
         "properties": {
+            "exporter_version": {"type": "string", "minLength": 1},
             "outputs": {
                 "type": "object",
-                "required": ["aho_dataset_csv", "provenance_csv", "report_json", "blocked_records_json"],
+                "required": [
+                    "aho_dataset_csv",
+                    "provenance_csv",
+                    "report_json",
+                    "blocked_records_json",
+                    "delivery_rows_jsonl",
+                    "delivery_manifest_json",
+                ],
                 "properties": {
                     "aho_dataset_csv": {"type": "string", "minLength": 1},
                     "provenance_csv": {"type": "string", "minLength": 1},
                     "report_json": {"type": "string", "minLength": 1},
                     "blocked_records_json": {"type": "string", "minLength": 1},
+                    "delivery_rows_jsonl": {"type": "string", "minLength": 1},
+                    "delivery_manifest_json": {"type": "string", "minLength": 1},
                 },
                 "additionalProperties": False,
             },

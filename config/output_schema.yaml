@@ -1,7 +1,12 @@
-schema_name: chem_workflow.standard_csv
-schema_version: "2.0.0"
+schema_name: chem_workflow.aho_reaction_results_csv
+schema_version: "3.0.0"
+contract_id: aho-reaction-results-csv-v2
+output_filename: aho_dataset.csv
+encoding: utf-8
+line_ending: CRLF
+# This list is the sole, ordered physical header contract for formal delivery.
+# There is deliberately no implicit or blank index column.
 columns:
-  - 序号
   - Reactant SMILES
   - Product SMILES
   - Solvent SMILES
@@ -24,6 +29,12 @@ columns:
   - DOI
 rules:
   source_of_truth: reaction_graph
+  source_artifact_required: reaction_instances_v2
+  reaction_export_status_required: READY_FOR_EXPORT
+  instance_status_required: FORMAL_REACTION_READY
+  release_to_csv_required: true
+  column_order: frozen
+  external_reference_csv: optional_exact_header_validation_only
   blank_requires_provenance_status: true
   ai_authored_smiles_allowed: false
-  row_numbering: one_based_contiguous
+  implicit_index_column_allowed: false

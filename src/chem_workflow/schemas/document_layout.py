@@ -15,12 +15,13 @@ BBOX_SCHEMA: dict[str, Any] = {
 
 SOURCE_LOCATOR_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "required": ["raw_file", "entry_index"],
+    "required": ["raw_file", "entry_index", "raw_block_id"],
     "properties": {
         "raw_file": {"type": ["string", "null"]},
         "entry_index": {"type": ["integer", "null"], "minimum": 0},
         "raw_page_index": {"type": ["integer", "null"], "minimum": 0},
         "raw_type": {"type": ["string", "null"]},
+        "raw_block_id": {"type": ["string", "integer", "null"]},
     },
     "additionalProperties": False,
 }
@@ -70,7 +71,7 @@ CAPTION_SCHEMA: dict[str, Any] = {
         **BLOCK_SCHEMA["properties"],
         "associated_block_ids": {"type": "array", "items": {"type": "string"}},
         "association_method": {
-            "enum": ["RAW_REFERENCE", "READING_ORDER_PRECEDING", "SPATIAL_NEAREST", "UNASSOCIATED"]
+            "enum": ["RAW_REFERENCE", "READING_ORDER_PRECEDING", "SPATIAL_NEAREST", "SCHEME_GROUP_SPATIAL", "UNASSOCIATED"]
         },
         "association_status": {"enum": ["MATCHED", "UNMATCHED", "AMBIGUOUS"]},
     },
@@ -166,11 +167,14 @@ PAGE_SCHEMA: dict[str, Any] = {
 
 RAW_OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "required": ["kind", "path", "sha256"],
+    "required": ["kind", "path", "sha256", "format_version", "mineru_version", "parse_mode"],
     "properties": {
         "kind": {"enum": ["CONTENT_LIST", "MIDDLE_JSON", "MODEL_JSON"]},
         "path": {"type": "string"},
         "sha256": {"type": "string"},
+        "format_version": {"type": "string", "minLength": 1},
+        "mineru_version": {"type": ["string", "null"]},
+        "parse_mode": {"type": ["string", "null"]},
     },
     "additionalProperties": False,
 }
@@ -186,6 +190,9 @@ DOCUMENT_LAYOUT_DATA_SCHEMA: dict[str, Any] = {
         "page_selection",
         "normalizer_version",
         "layout_json_path",
+        "normalizer_unmapped_blocks_path",
+        "normalizer_unmapped_blocks_sha256",
+        "normalization",
         "pages",
     ],
     "properties": {
@@ -197,6 +204,48 @@ DOCUMENT_LAYOUT_DATA_SCHEMA: dict[str, Any] = {
         "page_selection": {"type": "array", "items": {"type": "integer", "minimum": 1}},
         "normalizer_version": {"type": "string", "minLength": 1},
         "layout_json_path": {"type": ["string", "null"]},
+        "normalizer_unmapped_blocks_path": {"type": ["string", "null"]},
+        "normalizer_unmapped_blocks_sha256": {"type": ["string", "null"]},
+        "normalization": {
+            "type": "object",
+            "required": [
+                "content_list_adapter",
+                "content_list_format",
+                "mineru_version",
+                "parse_mode",
+                "raw_valid_counts",
+                "normalized_counts",
+                "unmapped_block_count",
+            ],
+            "properties": {
+                "content_list_adapter": {"type": "string", "minLength": 1},
+                "content_list_format": {"type": "string", "minLength": 1},
+                "mineru_version": {"type": ["string", "null"]},
+                "parse_mode": {"type": ["string", "null"]},
+                "raw_valid_counts": {
+                    "type": "object",
+                    "required": ["text", "image"],
+                    "properties": {
+                        "text": {"type": "integer", "minimum": 0},
+                        "image": {"type": "integer", "minimum": 0},
+                    },
+                    "additionalProperties": False,
+                },
+                "normalized_counts": {
+                    "type": "object",
+                    "required": ["text", "image", "table", "caption"],
+                    "properties": {
+                        "text": {"type": "integer", "minimum": 0},
+                        "image": {"type": "integer", "minimum": 0},
+                        "table": {"type": "integer", "minimum": 0},
+                        "caption": {"type": "integer", "minimum": 0},
+                    },
+                    "additionalProperties": False,
+                },
+                "unmapped_block_count": {"type": "integer", "minimum": 0},
+            },
+            "additionalProperties": False,
+        },
         "pages": {"type": "array", "items": PAGE_SCHEMA},
         "parse_backend": {"type": "object"},
     },

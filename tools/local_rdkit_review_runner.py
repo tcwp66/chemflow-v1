@@ -43,7 +43,7 @@ def _analyze(candidate: dict[str, Any]) -> dict[str, Any]:
     candidate_id = str(candidate.get("candidate_id") or "unknown")
     raw_smiles = candidate.get("raw_smiles")
     if not isinstance(raw_smiles, str) or not raw_smiles.strip():
-        return {"candidate_id": candidate_id, "raw_smiles": raw_smiles if isinstance(raw_smiles, str) else None, "parse_pass": False, "parse_error": "RAW_SMILES_MISSING", "canonical_smiles": None, "canonical_no_stereo": None, "component_count": None, "formal_charge": None, "bond_signature": [], "aromatic_atom_count": None, "isotopes": [], "stereo_signature": {"chiral_centers": [], "double_bonds": []}, "anomaly_codes": [], "backrender_png_base64": None}
+        return {"candidate_id": candidate_id, "raw_smiles": raw_smiles if isinstance(raw_smiles, str) else None, "parse_pass": False, "parse_error": "RAW_SMILES_MISSING", "canonical_smiles": None, "canonical_no_stereo": None, "molecular_formula": None, "heavy_atom_count": None, "component_count": None, "formal_charge": None, "bond_signature": [], "aromatic_atom_count": None, "isotopes": [], "stereo_signature": {"chiral_centers": [], "double_bonds": []}, "anomaly_codes": [], "backrender_png_base64": None}
     try:
         mol = Chem.MolFromSmiles(raw_smiles, sanitize=True)
     except Exception as exc:
@@ -52,7 +52,7 @@ def _analyze(candidate: dict[str, Any]) -> dict[str, Any]:
     else:
         parse_error = "RDKit_PARSE_FAILED" if mol is None else None
     if mol is None:
-        return {"candidate_id": candidate_id, "raw_smiles": raw_smiles, "parse_pass": False, "parse_error": parse_error, "canonical_smiles": None, "canonical_no_stereo": None, "component_count": None, "formal_charge": None, "bond_signature": [], "aromatic_atom_count": None, "isotopes": [], "stereo_signature": {"chiral_centers": [], "double_bonds": []}, "anomaly_codes": _anomalies(raw_smiles, None), "backrender_png_base64": None}
+        return {"candidate_id": candidate_id, "raw_smiles": raw_smiles, "parse_pass": False, "parse_error": parse_error, "canonical_smiles": None, "canonical_no_stereo": None, "molecular_formula": None, "heavy_atom_count": None, "component_count": None, "formal_charge": None, "bond_signature": [], "aromatic_atom_count": None, "isotopes": [], "stereo_signature": {"chiral_centers": [], "double_bonds": []}, "anomaly_codes": _anomalies(raw_smiles, None), "backrender_png_base64": None}
     Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
     return {
         "candidate_id": candidate_id,
@@ -61,6 +61,8 @@ def _analyze(candidate: dict[str, Any]) -> dict[str, Any]:
         "parse_error": None,
         "canonical_smiles": Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True),
         "canonical_no_stereo": Chem.MolToSmiles(mol, canonical=True, isomericSmiles=False),
+        "molecular_formula": rdMolDescriptors.CalcMolFormula(mol),
+        "heavy_atom_count": int(mol.GetNumHeavyAtoms()),
         "component_count": len(Chem.GetMolFrags(mol)),
         "formal_charge": sum(atom.GetFormalCharge() for atom in mol.GetAtoms()),
         "atom_elements": sorted(Counter(atom.GetSymbol() for atom in mol.GetAtoms()).items()),

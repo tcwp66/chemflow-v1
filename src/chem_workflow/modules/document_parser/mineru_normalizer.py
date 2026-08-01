@@ -9,14 +9,116 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from chem_workflow.io import load_json, sha256_file
+from chem_workflow.io import atomic_write_json, load_json, sha256_file
 
-NORMALIZER_VERSION = "mineru-layout-normalizer-1.0.1"
+NORMALIZER_VERSION = "mineru-layout-normalizer-1.2.0"
+
+
+_DISPLAY_REFERENCE = re.compile(r"\b(?P<kind>scheme|fig(?:ure)?\.?)\s*(?P<number>\d+[A-Za-z]?)\b", re.IGNORECASE)
+
+
+class ContentListAdapter:
+    """Explicit field/type contract for one MinerU content-list family.
+
+    The normalizer must never treat a future MinerU block type as ordinary text
+    simply because it has a bbox.  Every accepted mapping is declared here;
+    otherwise the raw block is retained in the unmapped sidecar for review.
+    """
+
+    adapter_id = "mineru-content-list-legacy"
+    format_version = "MINERU_CONTENT_LIST_LEGACY"
+    mineru_version: str | None = None
+    known_fields = frozenset(
+        {
+            "type", "block_type", "category", "category_name",
+            "bbox", "poly", "polygon", "layout_bbox", "box",
+            "page_idx", "page_id", "page_no", "page_number",
+            "text", "content", "table_body", "html", "latex", "equation", "lines",
+            "img_path", "image_path", "image", "path",
+            "score", "confidence", "id", "block_id", "index", "uuid", "uid",
+            "ref_block_id", "related_block_id", "caption_for", "associated_id",
+            "image_caption", "image_footnote",
+        }
+    )
+
+    _text_types = frozenset(
+        {
+            "text", "paragraph", "title", "header", "footer", "aside_text",
+            "list", "list_item", "equation", "inline_equation", "footnote",
+        }
+    )
+    _figure_types = frozenset({"image", "figure", "fig", "scheme", "picture", "image_body"})
+    _caption_types = frozenset({"caption", "image_caption", "table_caption", "table_footnote", "image_footnote"})
+    _table_types = frozenset({"table", "table_body"})
+    _primary_text_source_types = frozenset({"text", "paragraph"})
+    _primary_image_source_types = frozenset({"image", "figure", "fig", "scheme", "picture"})
+
+    @classmethod
+    def normalized_block_type(cls, raw_type: str) -> str | None:
+        value = raw_type.lower().replace("-", "_").replace(" ", "_")
+        if value in cls._caption_types:
+            return "CAPTION"
+        if value in cls._table_types:
+            return "TABLE"
+        if value in cls._figure_types:
+            return "FIGURE"
+        if value in cls._text_types:
+            return "TEXT"
+        return None
+
+    @classmethod
+    def raw_primary_class(cls, raw_type: str) -> str | None:
+        value = raw_type.lower().replace("-", "_").replace(" ", "_")
+        if value in cls._primary_text_source_types:
+            return "TEXT"
+        if value in cls._primary_image_source_types:
+            return "FIGURE"
+        return None
+
+
+class MinerU343ContentListAdapter(ContentListAdapter):
+    """Adapter for the bounded MinerU 3.4.3 pipeline content-list contract.
+
+    Version 3.4.3 emits top-level ``image`` rows together with image-caption
+    metadata, while the caption geometry is normally represented in nested
+    middle.json blocks.  Both surfaces are accepted only through explicit
+    field aliases; unknown fields stay auditable in the unmapped sidecar.
+    """
+
+    adapter_id = "mineru-3.4.3-content-list-adapter"
+    format_version = "MINERU_CONTENT_LIST_3_4_3"
+
+    @classmethod
+    def matches(cls, middle: Any) -> bool:
+        return isinstance(middle, dict) and str(middle.get("_version_name") or "").strip().startswith("3.4.3")
+
+
+def _mineru_version(middle: Any, parse_backend: dict[str, Any]) -> str | None:
+    if isinstance(middle, dict):
+        for key in ("_version_name", "mineru_version", "version"):
+            value = middle.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    value = parse_backend.get("mineru_version")
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def detect_content_list_adapter(middle: Any, parse_backend: dict[str, Any]) -> ContentListAdapter:
+    """Select a declared content-list adapter from raw format metadata only."""
+
+    if MinerU343ContentListAdapter.matches(middle):
+        adapter = MinerU343ContentListAdapter()
+        adapter.mineru_version = _mineru_version(middle, parse_backend)
+        return adapter
+    adapter = ContentListAdapter()
+    adapter.mineru_version = _mineru_version(middle, parse_backend)
+    return adapter
 
 
 class MinerUOutputError(RuntimeError):
@@ -31,14 +133,27 @@ class MinerURawOutputs:
     middle_json_path: Path | None
     model_json_path: Path | None
 
-    def records(self) -> list[dict[str, str]]:
+    def records(
+        self,
+        *,
+        format_version: str,
+        mineru_version: str | None,
+        parse_mode: str | None,
+    ) -> list[dict[str, str | None]]:
         pairs = [
             ("CONTENT_LIST", self.content_list_path),
             ("MIDDLE_JSON", self.middle_json_path),
             ("MODEL_JSON", self.model_json_path),
         ]
         return [
-            {"kind": kind, "path": str(path.resolve()), "sha256": sha256_file(path)}
+            {
+                "kind": kind,
+                "path": str(path.resolve()),
+                "sha256": sha256_file(path),
+                "format_version": format_version,
+                "mineru_version": mineru_version,
+                "parse_mode": parse_mode,
+            }
             for kind, path in pairs
             if path is not None
         ]
@@ -80,6 +195,12 @@ def _as_float(value: Any) -> float | None:
 
 
 def _bbox_from_value(value: Any) -> list[float] | None:
+    if isinstance(value, dict):
+        for key in ("bbox", "polygon", "poly", "points", "vertices"):
+            bbox = _bbox_from_value(value.get(key))
+            if bbox is not None:
+                return bbox
+        return None
     if not isinstance(value, (list, tuple)):
         return None
     numbers = [_as_float(item) for item in value]
@@ -96,7 +217,7 @@ def _bbox_from_value(value: Any) -> list[float] | None:
 
 
 def extract_bbox(entry: dict[str, Any]) -> list[float] | None:
-    for key in ("bbox", "poly", "layout_bbox", "box"):
+    for key in ("bbox", "polygon", "poly", "layout_bbox", "box"):
         bbox = _bbox_from_value(entry.get(key))
         if bbox is not None:
             return bbox
@@ -116,14 +237,24 @@ def _string_payload(value: Any) -> str | None:
         return None
     if isinstance(value, str):
         return value
-    if isinstance(value, (dict, list)):
+    if isinstance(value, list):
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return str(value)
 
 
 def extract_content(entry: dict[str, Any]) -> str | None:
-    for key in ("text", "content", "table_body", "html", "latex", "equation"):
+    for key in ("text", "table_body", "html", "latex", "equation"):
         payload = _string_payload(entry.get(key))
+        if payload is not None:
+            return payload
+    content_value = entry.get("content")
+    if isinstance(content_value, dict):
+        for key in ("text", "content", "value"):
+            payload = _string_payload(content_value.get(key))
+            if payload is not None:
+                return payload
+    else:
+        payload = _string_payload(content_value)
         if payload is not None:
             return payload
     lines = entry.get("lines")
@@ -160,13 +291,23 @@ def _image_path(entry: dict[str, Any], raw_root: Path, raw_file: Path | None) ->
         candidate = entry.get(key)
         if isinstance(candidate, str) and candidate:
             candidates.append(candidate)
+        elif isinstance(candidate, dict):
+            for nested_key in ("path", "image_path", "img_path"):
+                nested = candidate.get(nested_key)
+                if isinstance(nested, str) and nested:
+                    candidates.append(nested)
     content = entry.get("content")
     if isinstance(content, dict):
-        image_source = content.get("image_source")
-        if isinstance(image_source, dict):
-            candidate = image_source.get("path")
+        for nested_key in ("image_path", "img_path", "path"):
+            candidate = content.get(nested_key)
             if isinstance(candidate, str) and candidate:
                 candidates.append(candidate)
+        image_source = content.get("image_source")
+        if isinstance(image_source, dict):
+            for nested_key in ("path", "image_path", "img_path"):
+                candidate = image_source.get(nested_key)
+                if isinstance(candidate, str) and candidate:
+                    candidates.append(candidate)
 
     for candidate in candidates:
         path = Path(candidate)
@@ -190,17 +331,18 @@ def _raw_type(entry: dict[str, Any]) -> str:
     return "unknown"
 
 
-def normalize_block_type(raw_type: str) -> str:
-    value = raw_type.lower().replace("-", "_").replace(" ", "_")
-    # MinerU exposes table/image footnotes as spatial sibling blocks.  Generic
-    # document footnotes (e.g. author affiliations) remain ordinary text.
-    if "caption" in value or value in {"table_footnote", "image_footnote"}:
-        return "CAPTION"
-    if "table" in value:
-        return "TABLE"
-    if any(token in value for token in ("image", "figure", "fig", "scheme", "picture")):
-        return "FIGURE"
-    return "TEXT"
+def normalize_block_type(raw_type: str, adapter: ContentListAdapter) -> str | None:
+    return adapter.normalized_block_type(raw_type)
+
+
+def _raw_block_id(entry: dict[str, Any]) -> str | int | None:
+    """Preserve a producer block identifier without inventing one when absent."""
+
+    for key in ("block_id", "id", "index", "uuid", "uid"):
+        value = entry.get(key)
+        if isinstance(value, (str, int)) and not isinstance(value, bool):
+            return value
+    return None
 
 
 def _confidence(entry: dict[str, Any]) -> float | None:
@@ -231,6 +373,31 @@ def _model_pages(value: Any) -> dict[int, dict[str, Any]]:
             if isinstance(page, dict):
                 result[_entry_page_index(page) if _entry_page_index(page) is not None else position] = page
     return result
+
+
+def _selected_raw_page_indices(selected: tuple[int, ...], available_page_indices: set[int]) -> tuple[dict[int, int], str]:
+    """Resolve MinerU page indexes without mistaking a selected-page run for page 1.
+
+    New MinerU emits zero-based indexes relative to the submitted page range when
+    invoked with ``-s``/``-e``.  A one-page extraction of source page 4 therefore
+    legitimately contains only ``page_idx == 0``.  Full-document and precomputed
+    outputs retain the source-PDF indexes, which take precedence whenever present.
+    """
+
+    source_indices = {page_number: page_number - 1 for page_number in selected}
+    if set(source_indices.values()).issubset(available_page_indices):
+        return source_indices, "SOURCE_PDF_ZERO_BASED"
+
+    relative_indices = set(range(len(selected)))
+    if relative_indices.issubset(available_page_indices):
+        return {page_number: position for position, page_number in enumerate(selected)}, "SELECTED_RANGE_ZERO_BASED"
+
+    missing = sorted(set(source_indices.values()) - available_page_indices)
+    raise MinerUOutputError(
+        "MINERU_SELECTED_PAGE_MISSING",
+        f"Selected source pages {list(selected)} cannot be mapped to MinerU page indexes; "
+        f"missing source indexes {missing}, available indexes {sorted(available_page_indices)}.",
+    )
 
 
 def _page_size(page: dict[str, Any] | None) -> tuple[float, float] | None:
@@ -310,7 +477,7 @@ def _infer_raw_coordinate_space(
     return "MINERU_PAGE"
 
 
-def _candidate_middle_entries(page: dict[str, Any]) -> list[dict[str, Any]]:
+def _candidate_middle_entries(page: dict[str, Any], adapter: ContentListAdapter) -> list[dict[str, Any]]:
     """Collect only spatial figure/table/caption objects from MinerU middle JSON.
 
     In current MinerU pipeline output, captions can be nested beneath a paragraph
@@ -324,7 +491,7 @@ def _candidate_middle_entries(page: dict[str, Any]) -> list[dict[str, Any]]:
 
     def append_if_spatial(value: dict[str, Any]) -> None:
         raw_type = _raw_type(value)
-        block_type = normalize_block_type(raw_type)
+        block_type = normalize_block_type(raw_type, adapter)
         bbox = extract_bbox(value)
         if block_type not in {"FIGURE", "TABLE", "CAPTION"} or bbox is None:
             return
@@ -359,6 +526,68 @@ def _candidate_middle_entries(page: dict[str, Any]) -> list[dict[str, Any]]:
     return candidates
 
 
+def _unmapped_record(
+    *,
+    source_type: str,
+    raw_file: Path | None,
+    raw_index: int,
+    raw_page_index: int,
+    entry: dict[str, Any],
+    reason: str,
+    unrecognized_fields: list[str] | None = None,
+) -> dict[str, Any]:
+    raw_type = _raw_type(entry)
+    return {
+        "source_type": source_type,
+        "source_locator": {
+            "raw_file": str(raw_file.resolve()) if raw_file else None,
+            "entry_index": raw_index,
+            "raw_page_index": raw_page_index,
+            "raw_type": raw_type,
+            "raw_block_id": _raw_block_id(entry),
+        },
+        "raw_type": raw_type,
+        "content": extract_content(entry),
+        "image_path": _image_path(entry, raw_file.parent if raw_file is not None else Path("."), raw_file),
+        "reason": reason,
+        "unrecognized_fields": unrecognized_fields or [],
+    }
+
+
+def _write_unmapped_sidecar(
+    *,
+    destination: Path,
+    document_id: str,
+    adapter: ContentListAdapter,
+    raw_outputs: MinerURawOutputs,
+    parse_mode: str | None,
+    unmapped_blocks: list[dict[str, Any]],
+) -> str:
+    """Persist every unmapped source record outside the normalized schema.
+
+    This is an audit sidecar, never a fallback input for chemistry stages.
+    It allows a future compatibility update to replay exactly the blocks that
+    the current frozen adapter refused to interpret.
+    """
+
+    payload = {
+        "sidecar_version": "normalizer-unmapped-blocks-1.0.0",
+        "normalizer_version": NORMALIZER_VERSION,
+        "document_id": document_id,
+        "content_list_adapter": adapter.adapter_id,
+        "content_list_format": adapter.format_version,
+        "mineru_version": adapter.mineru_version,
+        "parse_mode": parse_mode,
+        "raw_content_list": {
+            "path": str(raw_outputs.content_list_path.resolve()) if raw_outputs.content_list_path else None,
+            "sha256": sha256_file(raw_outputs.content_list_path) if raw_outputs.content_list_path else None,
+        },
+        "unmapped_blocks": unmapped_blocks,
+    }
+    atomic_write_json(destination, payload)
+    return sha256_file(destination)
+
+
 def _caption_association(caption: dict[str, Any], candidates: list[dict[str, Any]]) -> tuple[list[str], str, str]:
     if not candidates:
         return [], "UNASSOCIATED", "UNMATCHED"
@@ -367,6 +596,29 @@ def _caption_association(caption: dict[str, Any], candidates: list[dict[str, Any
         matched = [item["block_id"] for item in candidates if item["block_id"] == explicit]
         if matched:
             return matched, "RAW_REFERENCE", "MATCHED"
+
+    # A caption directly below a figure with substantial horizontal overlap is
+    # stronger evidence than global reading order.  In two-column papers, every
+    # caption may appear after both figures in the flattened content list; choosing
+    # the last preceding item would then bind the left caption to the right figure.
+    caption_left, caption_top, caption_right, _ = caption["bbox"]
+    caption_width = max(caption_right - caption_left, 1.0)
+    spatial_below: list[tuple[float, float, float, str, dict[str, Any]]] = []
+    for candidate in candidates:
+        candidate_left, _, candidate_right, candidate_bottom = candidate["bbox"]
+        horizontal_overlap = max(0.0, min(caption_right, candidate_right) - max(caption_left, candidate_left))
+        overlap_fraction = horizontal_overlap / caption_width
+        vertical_gap = caption_top - candidate_bottom
+        candidate_height = max(candidate["bbox"][3] - candidate["bbox"][1], 1.0)
+        direct_gap_limit = max(36.0, candidate_height * 0.10)
+        if overlap_fraction >= 0.50 and 0.0 <= vertical_gap <= direct_gap_limit:
+            caption_center = (caption_left + caption_right) / 2.0
+            candidate_center = (candidate_left + candidate_right) / 2.0
+            spatial_below.append((-overlap_fraction, vertical_gap, abs(caption_center - candidate_center), candidate["block_id"], candidate))
+    if spatial_below:
+        winner = min(spatial_below)[-1]
+        return [winner["block_id"]], "SPATIAL_NEAREST", "MATCHED"
+
     preceding = [item for item in candidates if item["reading_order_index"] < caption["reading_order_index"]]
     if preceding:
         winner = max(preceding, key=lambda item: (item["reading_order_index"], item["block_id"]))
@@ -381,6 +633,75 @@ def _caption_association(caption: dict[str, Any], candidates: list[dict[str, Any
 
     winner = min(candidates, key=distance)
     return [winner["block_id"]], "SPATIAL_NEAREST", "MATCHED"
+
+
+def _caption_display_references(caption: dict[str, Any]) -> set[str]:
+    """Return printed Scheme/Figure references without inventing a display ID."""
+
+    content = caption.get("content")
+    if not isinstance(content, str):
+        return set()
+    return {
+        f"{match.group('kind').casefold().rstrip('.')} {match.group('number').casefold()}"
+        for match in _DISPLAY_REFERENCE.finditer(content)
+    }
+
+
+def _scheme_group_association(
+    *,
+    caption: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    associated_ids: list[str],
+    association_method: str,
+) -> tuple[list[str], str]:
+    """Extend one spatially matched figure to its immediately stacked Scheme group.
+
+    MinerU may emit a single printed Scheme as several vertically stacked image
+    blocks while retaining only one caption.  This helper is deliberately
+    conservative: a group is allowed only for a caption with exactly one
+    printed display reference, anchored by the existing spatial/read-order
+    association, and extended upward through a same-column adjacency chain.
+    It records the *observed* block IDs; it does not infer reaction members.
+    """
+
+    if association_method not in {"SPATIAL_NEAREST", "READING_ORDER_PRECEDING"} or len(associated_ids) != 1:
+        return associated_ids, association_method
+    if len(_caption_display_references(caption)) != 1:
+        return associated_ids, association_method
+    by_id = {str(item.get("block_id")): item for item in candidates if isinstance(item.get("block_id"), str)}
+    anchor = by_id.get(associated_ids[0])
+    if anchor is None or anchor.get("block_type") != "FIGURE":
+        return associated_ids, association_method
+
+    grouped = [anchor]
+    used = {str(anchor["block_id"])}
+    while True:
+        links: list[tuple[float, float, str, dict[str, Any]]] = []
+        for candidate in candidates:
+            candidate_id = candidate.get("block_id")
+            if not isinstance(candidate_id, str) or candidate_id in used or candidate.get("block_type") != "FIGURE":
+                continue
+            left, _top, right, bottom = candidate["bbox"]
+            candidate_width = max(right - left, 1.0)
+            candidate_height = max(candidate["bbox"][3] - candidate["bbox"][1], 1.0)
+            for lower in grouped:
+                lower_left, lower_top, lower_right, _lower_bottom = lower["bbox"]
+                lower_width = max(lower_right - lower_left, 1.0)
+                lower_height = max(lower["bbox"][3] - lower["bbox"][1], 1.0)
+                horizontal_overlap = max(0.0, min(right, lower_right) - max(left, lower_left))
+                same_column_fraction = horizontal_overlap / min(candidate_width, lower_width)
+                vertical_gap = lower_top - bottom
+                gap_limit = max(36.0, 0.50 * max(candidate_height, lower_height))
+                if same_column_fraction >= 0.70 and 0.0 <= vertical_gap <= gap_limit:
+                    links.append((vertical_gap, -same_column_fraction, candidate_id, candidate))
+        if not links:
+            break
+        _gap, _overlap, candidate_id, winner = min(links)
+        grouped.append(winner)
+        used.add(candidate_id)
+    if len(grouped) == 1:
+        return associated_ids, association_method
+    return [str(item["block_id"]) for item in sorted(grouped, key=lambda item: (item["bbox"][1], item["bbox"][0], item["reading_order_index"]))], "SCHEME_GROUP_SPATIAL"
 
 
 def normalize_mineru_outputs(
@@ -401,6 +722,10 @@ def normalize_mineru_outputs(
         raise MinerUOutputError("MINERU_CONTENT_LIST_INVALID", "MinerU content list must be a JSON array.")
     middle = load_json(raw_outputs.middle_json_path) if raw_outputs.middle_json_path else {}
     model = load_json(raw_outputs.model_json_path) if raw_outputs.model_json_path else {}
+    adapter = detect_content_list_adapter(middle, parse_backend)
+    parse_mode = parse_backend.get("method")
+    if not isinstance(parse_mode, str) or not parse_mode:
+        parse_mode = None
     middle_pages, model_pages = _middle_pages(middle), _model_pages(model)
 
     content_by_page: dict[int, list[tuple[int, dict[str, Any]]]] = defaultdict(list)
@@ -417,20 +742,32 @@ def normalize_mineru_outputs(
     selected = tuple(sorted(set(page_numbers)))
     if not selected:
         raise MinerUOutputError("PAGE_SELECTION_REQUIRED", "A bounded page selection is required for this adapter run.")
+    selected_raw_page_indices, page_index_strategy = _selected_raw_page_indices(selected, available_page_indices)
+    parse_backend = {
+        **parse_backend,
+        "raw_page_index_mapping": [
+            {
+                "source_page_number": page_number,
+                "raw_page_index": selected_raw_page_indices[page_number],
+                "strategy": page_index_strategy,
+            }
+            for page_number in selected
+        ],
+    }
 
     issues: list[dict[str, Any]] = []
     document_id = f"doc-{source_sha256[:16]}"
     pages: list[dict[str, Any]] = []
+    unmapped_blocks: list[dict[str, Any]] = []
+    raw_valid_counts = {"text": 0, "image": 0}
     for page_number in selected:
-        page_index = page_number - 1
-        if page_index not in available_page_indices:
-            raise MinerUOutputError("MINERU_SELECTED_PAGE_MISSING", f"Selected page {page_number} is missing from MinerU output.")
+        raw_page_index = selected_raw_page_indices[page_number]
         rendered = rendered_pages.get(page_number)
         if rendered is None:
             raise MinerUOutputError("PAGE_RENDER_MISSING", f"Selected page {page_number} was not rendered.")
-        source_entries = [entry for _, entry in content_by_page.get(page_index, [])]
-        fallback_entries = _candidate_middle_entries(middle_pages.get(page_index, {}))
-        raw_page_size = _page_size(middle_pages.get(page_index)) or _page_size(model_pages.get(page_index))
+        source_entries = [entry for _, entry in content_by_page.get(raw_page_index, [])]
+        fallback_entries = _candidate_middle_entries(middle_pages.get(raw_page_index, {}), adapter)
+        raw_page_size = _page_size(middle_pages.get(raw_page_index)) or _page_size(model_pages.get(raw_page_index))
         if raw_page_size is None:
             raw_page_size = (float(rendered.width), float(rendered.height))
             issues.append(
@@ -471,9 +808,59 @@ def normalize_mineru_outputs(
             locator = {
                 "raw_file": str(raw_file.resolve()) if raw_file else None,
                 "entry_index": raw_index,
-                "raw_page_index": page_index,
+                "raw_page_index": raw_page_index,
                 "raw_type": raw_type,
+                "raw_block_id": _raw_block_id(entry),
             }
+            if source_type == "MINERU_CONTENT_LIST":
+                unknown_fields = sorted(str(key) for key in entry if key not in adapter.known_fields)
+                if unknown_fields:
+                    unmapped_blocks.append(
+                        _unmapped_record(
+                            source_type=source_type,
+                            raw_file=raw_file,
+                            raw_index=raw_index,
+                            raw_page_index=raw_page_index,
+                            entry=entry,
+                            reason="UNRECOGNIZED_BLOCK_FIELDS",
+                            unrecognized_fields=unknown_fields,
+                        )
+                    )
+                    issues.append(
+                        {
+                            "code": "MINERU_BLOCK_FIELDS_UNMAPPED",
+                            "message": "MinerU content-list block contains unrecognized fields and was recorded in the unmapped sidecar.",
+                            "severity": "WARNING",
+                            "details": {"page_number": page_number, "entry_index": raw_index, "fields": unknown_fields},
+                        }
+                    )
+            raw_primary_class = adapter.raw_primary_class(raw_type)
+            if source_type == "MINERU_CONTENT_LIST" and raw_bbox is not None:
+                if raw_primary_class == "TEXT":
+                    raw_valid_counts["text"] += 1
+                elif raw_primary_class == "FIGURE":
+                    raw_valid_counts["image"] += 1
+            block_type = normalize_block_type(raw_type, adapter)
+            if block_type is None:
+                unmapped_blocks.append(
+                    _unmapped_record(
+                        source_type=source_type,
+                        raw_file=raw_file,
+                        raw_index=raw_index,
+                        raw_page_index=raw_page_index,
+                        entry=entry,
+                        reason="UNRECOGNIZED_BLOCK_TYPE",
+                    )
+                )
+                issues.append(
+                    {
+                        "code": "MINERU_BLOCK_TYPE_UNMAPPED",
+                        "message": f"MinerU block type {raw_type!r} is not accepted by {adapter.adapter_id}.",
+                        "severity": "WARNING",
+                        "details": {"page_number": page_number, "entry_index": raw_index, "raw_type": raw_type},
+                    }
+                )
+                return
             if raw_bbox is None:
                 unlocated.append(
                     {
@@ -502,7 +889,6 @@ def normalize_mineru_outputs(
                 raw_bbox[2] * entry_scale[0],
                 raw_bbox[3] * entry_scale[1],
             ]
-            block_type = normalize_block_type(raw_type)
             # MinerU's content-list 1000 canvas and middle JSON PDF-point boxes
             # can differ by sub-point rounding.  Treat same-type boxes within one
             # PDF point on every edge as the same retained source object.
@@ -555,15 +941,22 @@ def normalize_mineru_outputs(
                         break
             located.append(block)
 
-        for reading_index, (raw_index, entry) in enumerate(content_by_page.get(page_index, [])):
+        for reading_index, (raw_index, entry) in enumerate(content_by_page.get(raw_page_index, [])):
             add_entry(entry, raw_index, "MINERU_CONTENT_LIST", raw_outputs.content_list_path, reading_index)
-        next_index = len(content_by_page.get(page_index, []))
+        next_index = len(content_by_page.get(raw_page_index, []))
         for offset, entry in enumerate(sorted(fallback_entries, key=lambda item: ((extract_bbox(item) or [0, 0])[1], (extract_bbox(item) or [0])[0], _raw_type(item)))):
             add_entry(entry, offset, "MINERU_MIDDLE_JSON", raw_outputs.middle_json_path, next_index + offset)
 
         for caption in [item for item in located if item["block_type"] == "CAPTION"]:
             targets = [item for item in located if item["block_type"] in {"FIGURE", "TABLE"}]
             associated_ids, method, status = _caption_association(caption, targets)
+            if status == "MATCHED":
+                associated_ids, method = _scheme_group_association(
+                    caption=caption,
+                    candidates=targets,
+                    associated_ids=associated_ids,
+                    association_method=method,
+                )
             caption["associated_block_ids"] = associated_ids
             caption["association_method"] = method
             caption["association_status"] = status
@@ -582,7 +975,7 @@ def normalize_mineru_outputs(
         pages.append(
             {
                 "page_number": page_number,
-                "raw_page_index": page_index,
+                "raw_page_index": raw_page_index,
                 "width": page_width,
                 "height": page_height,
                 "rendered_image_path": str(rendered.image_path.resolve()),
@@ -618,18 +1011,66 @@ def normalize_mineru_outputs(
                 }
             )
 
+    normalized_counts = {
+        "text": sum(len(page["text_blocks"]) for page in pages),
+        "image": sum(len(page["figure_blocks"]) for page in pages),
+        "table": sum(len(page["table_blocks"]) for page in pages),
+        "caption": sum(len(page["captions"]) for page in pages),
+    }
+    if (raw_valid_counts["text"] > 0 and normalized_counts["text"] == 0) or (
+        raw_valid_counts["image"] > 0 and normalized_counts["image"] == 0
+    ):
+        issues.append(
+            {
+                "code": "NORMALIZER_COMPATIBILITY_FAILURE",
+                "message": "Recognized raw MinerU text/image blocks were present but normalized output lost an entire required block class.",
+                "severity": "ERROR",
+                "details": {"raw_valid_counts": raw_valid_counts, "normalized_counts": normalized_counts, "adapter": adapter.adapter_id},
+            }
+        )
+
+    unmapped_path = layout_json_path.parent / "normalizer_unmapped_blocks.json"
+    unmapped_sha256 = _write_unmapped_sidecar(
+        destination=unmapped_path,
+        document_id=document_id,
+        adapter=adapter,
+        raw_outputs=raw_outputs,
+        parse_mode=parse_mode,
+        unmapped_blocks=unmapped_blocks,
+    )
+
     return (
         {
             "document_id": document_id,
             "source_file": str(pdf_path.resolve()),
             "source_sha256": source_sha256,
             "source_size_bytes": pdf_path.stat().st_size,
-            "raw_mineru_outputs": raw_outputs.records(),
+            "raw_mineru_outputs": raw_outputs.records(
+                format_version=adapter.format_version,
+                mineru_version=adapter.mineru_version,
+                parse_mode=parse_mode,
+            ),
             "page_selection": list(selected),
             "normalizer_version": NORMALIZER_VERSION,
             "layout_json_path": str(layout_json_path.resolve()),
+            "normalizer_unmapped_blocks_path": str(unmapped_path.resolve()),
+            "normalizer_unmapped_blocks_sha256": unmapped_sha256,
+            "normalization": {
+                "content_list_adapter": adapter.adapter_id,
+                "content_list_format": adapter.format_version,
+                "mineru_version": adapter.mineru_version,
+                "parse_mode": parse_mode,
+                "raw_valid_counts": raw_valid_counts,
+                "normalized_counts": normalized_counts,
+                "unmapped_block_count": len(unmapped_blocks),
+            },
             "pages": pages,
-            "parse_backend": parse_backend,
+            "parse_backend": {
+                **parse_backend,
+                "mineru_version": adapter.mineru_version,
+                "content_list_adapter": adapter.adapter_id,
+                "content_list_format": adapter.format_version,
+            },
         },
         issues,
     )

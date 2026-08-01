@@ -1,0 +1,46 @@
+{
+  "_version_name": "3.4.3",
+  "pdf_info": [
+    {
+      "page_idx": 0,
+      "page_size": [595, 841],
+      "preproc_blocks": [
+        {
+          "type": "text",
+          "blocks": [
+            {
+              "type": "image_caption",
+              "bbox": [40, 410, 260, 440],
+              "lines": [
+                {
+                  "spans": [
+                    {
+                      "type": "text",
+                      "content": "Figure A. Synthetic compatibility fixture."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "image_caption",
+              "bbox": [335, 410, 555, 440],
+              "lines": [
+                {
+                  "spans": [
+                    {
+                      "type": "text",
+                      "content": "Figure B. Synthetic compatibility fixture."
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "para_blocks": [],
+      "discarded_blocks": []
+    }
+  ]
+}

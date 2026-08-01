@@ -13,7 +13,7 @@ class OcsrModule(BaseModule):
             "source_segments_path": None,
             "source_crop_qc_path": None,
             "ocsr_output_path": None,
-            "ocsr_version": "dual-ocsr-candidate-adapter-1.0.2",
+            "ocsr_version": "primary-ocsr-with-escalation-1.0.0",
             "execution_config": {},
             "targets": [],
             "status_summary": {},

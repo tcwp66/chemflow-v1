@@ -25,6 +25,12 @@ class MockOcsr(OcsrModule):
                 "aggregate_status": "SKIPPED_CROP_GATE",
                 "checkpoint_status": "NOT_APPLICABLE",
                 "provenance_ids": ["mock-ocsr-" + crop["segment_id"]],
+                "run_mode": "single_primary_with_escalation",
+                "secondary_escalation_required": False,
+                "secondary_escalation_reasons": [],
+                "secondary_model_status": "NOT_REQUESTED",
+                "input_quality": {},
+                "input_plan": {},
             }
             for crop in crops
         ]

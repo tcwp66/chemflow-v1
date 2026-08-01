@@ -7,6 +7,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from chem_workflow.subprocess_utils import utf8_subprocess_env
+
 
 @dataclass(frozen=True)
 class RdkitValidationResult:
@@ -52,6 +54,7 @@ class JsonCommandRdkitValidationProvider:
                 stderr=subprocess.PIPE,
                 check=False,
                 timeout=self.timeout_seconds,
+                env=utf8_subprocess_env(),
             )
         except subprocess.TimeoutExpired:
             return RdkitValidationResult("FAILED", {}, None, "RDKIT_TIMEOUT", f"RDKit validation exceeded {self.timeout_seconds} seconds.")

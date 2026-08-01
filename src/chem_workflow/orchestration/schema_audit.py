@@ -21,15 +21,22 @@ from chem_workflow.schemas.common import SCHEMA_VERSION
 CANONICAL_ENVELOPE_FIELDS = {
     "schema_name",
     "schema_version",
+    "artifact_id",
     "producer_module",
     "producer_version",
     "run_id",
     "stage_id",
+    "input_fingerprints",
+    "config_fingerprints",
+    "model_weight_sha256",
     "status",
     "created_at",
     "data",
+    "payload",
     "provenance",
     "issues",
+    "warnings",
+    "errors",
     "metrics",
 }
 
@@ -109,6 +116,8 @@ class FrozenSchemaAuditor:
             if schema is None:
                 raise SchemaAuditError("SCHEMA_UNAVAILABLE", f"Schema registry does not contain {schema_name!r}.")
             Draft202012Validator(schema).validate(envelope)
+            if envelope.get("payload") != envelope.get("data"):
+                raise SchemaAuditError("PAYLOAD_DATA_MISMATCH", "Envelope payload must equal the compatibility data projection.")
             expected_producer = str(spec["producer_module"])
             if envelope.get("producer_module") != expected_producer:
                 raise SchemaAuditError(
@@ -164,10 +173,13 @@ class FrozenSchemaAuditor:
             else {
                 "artifact": name,
                 "path": None,
-                "passed": False,
-                "classification": "NOT_PROVIDED",
-                "code": "ARTIFACT_NOT_PROVIDED",
-                "rebuild_action": "RERUN_DECLARED_PRODUCER",
+                # A frozen contract can declare a non-formal, opt-in sidecar.
+                # Its absence must not turn a formal Graph/CSV readiness audit
+                # into a failure; if present it remains fully schema-checked.
+                "passed": bool(self.specs[name].get("optional") is True),
+                "classification": "OPTIONAL_NOT_PROVIDED" if self.specs[name].get("optional") is True else "NOT_PROVIDED",
+                "code": "OPTIONAL_ARTIFACT_NOT_PROVIDED" if self.specs[name].get("optional") is True else "ARTIFACT_NOT_PROVIDED",
+                "rebuild_action": "RUN_OPTIONAL_PARTIAL_PROJECTION" if self.specs[name].get("optional") is True else "RERUN_DECLARED_PRODUCER",
             }
             for name in self.specs
         ]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,7 @@ from PIL import Image, ImageDraw
 
 from chem_workflow.modules.semantic_parser.symbol_definitions import SymbolDefinitionResolver, SymbolDefinitionSettings
 from chem_workflow.modules.symbol_observer.observer import SymbolObservationSettings, SymbolVisualObserver
-from chem_workflow.modules.symbol_observer.ocr_adapter import SymbolOcrResult
+from chem_workflow.modules.symbol_observer.ocr_adapter import PersistentJsonlSymbolOcrAdapter, SymbolOcrResult
 from chem_workflow.orchestration.run_context import RunContext
 from chem_workflow.statuses.common import ModuleStatus
 
@@ -27,6 +28,25 @@ class FixtureOcr:
             words=self.words,
             issues=[],
         )
+
+
+def test_persistent_symbol_ocr_correlates_two_utf8_jsonl_requests() -> None:
+    worker = (
+        "import json,sys\n"
+        "for line in sys.stdin.buffer:\n"
+        "    payload=json.loads(line.decode('utf-8'))\n"
+        "    if payload.get('command') == 'shutdown': break\n"
+        "    print(json.dumps({'request_id': payload.get('request_id'), 'status': 'NO_TEXT', 'engine': 'fixture'}), flush=True)\n"
+    )
+    adapter = PersistentJsonlSymbolOcrAdapter((sys.executable, "-c", worker, "--serve"), timeout_seconds=2)
+    try:
+        first = adapter.detect({"request_id": "first"})
+        second = adapter.detect({"request_id": "second"})
+    finally:
+        adapter.close()
+    assert first.status == "NO_TEXT"
+    assert second.status == "NO_TEXT"
+    assert first.backend["worker_mode"] == "JSONL_PERSISTENT"
 
 
 def _segment(

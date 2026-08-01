@@ -17,7 +17,7 @@ from chem_workflow.schemas.rdkit_validation import RDKIT_VALIDATION_SCHEMA, SCHE
 from chem_workflow.statuses.common import ModuleStatus
 
 
-VALIDATOR_VERSION = "rdkit-validation-1.0.0"
+VALIDATOR_VERSION = "rdkit-validation-1.0.1"
 _NON_METAL_COMMON_ELEMENTS = {"H", "B", "C", "N", "O", "F", "Si", "P", "S", "Cl", "Br", "I"}
 _ACCEPTED_SYMBOL_STATUSES = {"RESOLVED", "RESOLVED_FROM_TEXT"}
 _DEFAULT_REACTION_TYPE_RULES = {
@@ -32,9 +32,11 @@ _DEFAULT_REACTION_TYPE_RULES = {
 @dataclass(frozen=True)
 class RdkitValidationSettings:
     resolved_structures_path: Path
-    reaction_topology_path: Path
-    multimodal_mapping_path: Path
-    chemical_semantics_path: Path
+    # Individual RDKit validation is topology-independent.  These optional
+    # inputs are consumed only for a later reaction-level comparison.
+    reaction_topology_path: Path | None = None
+    multimodal_mapping_path: Path | None = None
+    chemical_semantics_path: Path | None = None
     symbol_definitions_path: Path | None = None
     mcs_timeout_seconds: int = 15
     minimum_mapped_atom_fraction: float = 0.45
@@ -101,12 +103,13 @@ class RdkitChemicalValidator(BaseModule):
 
     def execute(self, context, inputs: dict[str, dict[str, Any]]) -> ModuleExecution:
         del inputs
-        paths = {
-            "resolved": self.settings.resolved_structures_path.resolve(),
-            "topology": self.settings.reaction_topology_path.resolve(),
-            "mapping": self.settings.multimodal_mapping_path.resolve(),
-            "semantics": self.settings.chemical_semantics_path.resolve(),
-        }
+        paths = {"resolved": self.settings.resolved_structures_path.resolve()}
+        if self.settings.reaction_topology_path is not None:
+            paths["topology"] = self.settings.reaction_topology_path.resolve()
+        if self.settings.multimodal_mapping_path is not None:
+            paths["mapping"] = self.settings.multimodal_mapping_path.resolve()
+        if self.settings.chemical_semantics_path is not None:
+            paths["semantics"] = self.settings.chemical_semantics_path.resolve()
         if self.settings.symbol_definitions_path is not None:
             paths["symbols"] = self.settings.symbol_definitions_path.resolve()
         for name, path in paths.items():
@@ -127,12 +130,12 @@ class RdkitChemicalValidator(BaseModule):
                 symbols_by_segment[str(item["segment_id"])].append(item)
         explicit_metal_mentions = {
             str(item.get("label")).casefold()
-            for item in source["semantics"].get("entities", [])
+            for item in source.get("semantics", {}).get("entities", [])
             if isinstance(item, dict) and item.get("entity_type") == "METAL" and isinstance(item.get("label"), str)
         }
         explicit_metal_mentions.update(
             str(value).casefold()
-            for event in source["semantics"].get("reaction_events", [])
+            for event in source.get("semantics", {}).get("reaction_events", [])
             if isinstance(event, dict)
             for value in event.get("metal", [])
             if isinstance(value, str)
@@ -161,9 +164,9 @@ class RdkitChemicalValidator(BaseModule):
 
         reactions, reaction_issues, reaction_evidence = self._validate_reactions(
             structures=structures,
-            topology=source["topology"],
-            mapping=source["mapping"],
-            semantics=source["semantics"],
+            topology=source.get("topology", {}),
+            mapping=source.get("mapping", {}),
+            semantics=source.get("semantics", {}),
         )
         if self.settings.reaction_ids:
             requested_reactions = set(self.settings.reaction_ids)
@@ -219,9 +222,12 @@ class RdkitChemicalValidator(BaseModule):
         data = {
             "document_id": document_id,
             "source_resolved_structures_path": str(paths["resolved"]),
-            "source_reaction_topology_path": str(paths["topology"]),
-            "source_multimodal_mapping_path": str(paths["mapping"]),
-            "source_chemical_semantics_path": str(paths["semantics"]),
+            # The frozen public schema deliberately keeps these provenance
+            # fields non-null even for a structure-only validation.  Record
+            # the absence explicitly instead of emitting an invalid artifact.
+            "source_reaction_topology_path": str(paths["topology"]) if "topology" in paths else "unavailable",
+            "source_multimodal_mapping_path": str(paths["mapping"]) if "mapping" in paths else "unavailable",
+            "source_chemical_semantics_path": str(paths["semantics"]) if "semantics" in paths else "unavailable",
             "source_symbol_definitions_path": str(paths["symbols"]) if "symbols" in paths else None,
             "validator_version": VALIDATOR_VERSION,
             "rdkit_backend": self.provider.provenance_config(),
@@ -361,6 +367,25 @@ class RdkitChemicalValidator(BaseModule):
         selected_candidate = row.get("selected_candidate_id")
         if source == "DUAL_OCSR" and row.get("release_to_final") is True and isinstance(selected_candidate, str):
             return "ACCEPTED", []
+        # Both sources are candidate-equivalent at this point.  Their origin
+        # remains in provenance, but each is admitted to the same deterministic
+        # RDKit/render -> independent blind-review path.  Neither can release
+        # a Reaction Graph record from arbitration alone.
+        candidate_equivalent = {
+            ("MOLSCRIBE_PRIMARY", "SINGLE_PRIMARY_RDKIT_PARSE_PASS"),
+            ("AI_PROPOSED", "AI_VISION_RDKIT_PARSE_PASS"),
+            # Hash-bound Generator/Reviewer repairs are still candidate-only
+            # at this boundary.  Admitting them here does not release a
+            # structure: it merely sends the frozen selected graph through
+            # the same RDKit -> backrender -> independent-review path as a
+            # MolScribe or AI-vision candidate.  The importer has already
+            # verified the request/receipt binding and assigned a concrete
+            # selected_candidate_id.
+            ("AI_STRUCTURE_GENERATOR", "SINGLE_VALID_CANDIDATE"),
+            ("LOCAL_REPAIR", "SINGLE_VALID_CANDIDATE"),
+        }
+        if (source, str(row.get("comparison_status") or "")) in candidate_equivalent and isinstance(selected_candidate, str):
+            return "ACCEPTED", []
         if human == "APPROVED" and isinstance(selected_candidate, str) and (source != "AI_SELECTED" or backrender == "BACKRENDER_REVIEW_PASS"):
             return "ACCEPTED", []
         return "REVIEW_NOT_COMPLETED", [{"code": "REVIEW_NOT_COMPLETED", "message": "Selected structure lacks an eligible formal arbitration/review record.", "severity": "WARNING", "details": {"selection_source": source, "human_review_status": human, "backrender_review_status": backrender}}]
@@ -455,14 +480,18 @@ class RdkitChemicalValidator(BaseModule):
         source_stereo = str(row.get("stereo_status") or "NOT_EVALUATED")
         if source_stereo == "CONFLICT":
             return "STEREO_CONFLICT"
-        if source_stereo == "UNRESOLVED":
-            return "STEREO_UNRESOLVED"
         stereo = payload.get("stereo") if isinstance(payload.get("stereo"), dict) else {}
         potential = [item for item in stereo.get("potential", []) if isinstance(item, dict)] if isinstance(stereo.get("potential"), list) else []
         if any("Atrop" in str(item.get("type")) for item in potential):
             return "AXIAL_STEREO_EXTERNAL_EVIDENCE_REQUIRED"
         if not potential:
             return "STEREO_NOT_APPLICABLE"
+        # Arbitration can only report that candidate stereo agreement was not
+        # established.  It must not turn a graph with no stereogenic feature
+        # into a fictitious unresolved-stereo record.  When RDKit finds an
+        # actual potential centre/bond, retain the conservative upstream block.
+        if source_stereo == "UNRESOLVED":
+            return "STEREO_UNRESOLVED"
         if any("Unspecified" in str(item.get("specified")) for item in potential):
             return "STEREO_MISSING"
         if any("Specified" in str(item.get("specified")) for item in potential):
@@ -518,21 +547,85 @@ class RdkitChemicalValidator(BaseModule):
             # map only through public multimodal roles during reaction binding.
             structure_by_label_role[(label.casefold(), "ANY")].append(item)
         mapping_by_object = {str(item["figure_object_id"]): item for item in mapping.get("mappings", []) if isinstance(item, dict) and isinstance(item.get("figure_object_id"), str)}
+        provisional_rows = [item for item in mapping.get("provisional_reactions", []) if isinstance(item, dict)]
         text_event_by_topology = {
             str(item["topology_reaction_id"]): item.get("text_event_id")
-            for item in mapping.get("provisional_reactions", [])
+            for item in provisional_rows
             if isinstance(item, dict) and isinstance(item.get("topology_reaction_id"), str)
         }
         semantic_events = {str(item["event_id"]): item for item in semantics.get("reaction_events", []) if isinstance(item, dict) and isinstance(item.get("event_id"), str)}
         records: list[dict[str, Any]] = []
         issues: list[dict[str, Any]] = []
         provenance: list[dict[str, Any]] = []
-        topology_rows = [item for item in topology.get("figure_reactions", []) if isinstance(item, dict) and isinstance(item.get("reaction_id"), str)]
-        for topology_row in sorted(topology_rows, key=lambda item: str(item["reaction_id"])):
+        semantic_scenes = [
+            item for item in provisional_rows
+            if item.get("scene_kind") == "SEMANTIC_SCENE"
+            and item.get("status") == "MULTIMODAL_CONFIRMED"
+            and isinstance(item.get("provisional_reaction_id"), str)
+        ]
+        suppressed_topology_ids = {
+            str(topology_id)
+            for scene in semantic_scenes
+            for topology_id in (
+                scene.get("visual_topology_evidence", {}).get("diagnostic_topology_reaction_ids", [])
+                if isinstance(scene.get("visual_topology_evidence"), dict) else []
+            )
+            if isinstance(topology_id, str)
+        }
+        # A formal mapping artifact is the semantic candidate-selection gate.
+        # Arrow/topology rows that were not uniquely bound to a
+        # TEXT_CONFIRMED event remain diagnostics only; they must not start
+        # RDKit reaction validation and therefore cannot appear in Reaction
+        # Graph.  Minimal historical test inputs omit ``document_status`` and
+        # retain the old read-only compatibility path below.
+        formal_mapping = isinstance(mapping.get("document_status"), str)
+        confirmed_topology_ids = {
+            str(item["topology_reaction_id"])
+            for item in provisional_rows
+            if item.get("scene_kind") == "TOPOLOGY_ASSISTED"
+            and item.get("status") == "MULTIMODAL_CONFIRMED"
+            and isinstance(item.get("topology_reaction_id"), str)
+            and isinstance(item.get("semantic_role_evidence"), dict)
+            and item["semantic_role_evidence"].get("status") == "TEXT_REACTION_ROLE_CONFIRMED"
+        }
+        topology_rows = [
+            item for item in topology.get("figure_reactions", [])
+            if isinstance(item, dict) and isinstance(item.get("reaction_id"), str)
+            and str(item["reaction_id"]) not in suppressed_topology_ids
+            and (not formal_mapping or str(item["reaction_id"]) in confirmed_topology_ids)
+        ]
+        work_items: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = [
+            ("TOPOLOGY_ASSISTED", row, None)
+            for row in topology_rows
+        ]
+        for scene in semantic_scenes:
+            reactant_bindings = scene.get("reactant_bindings") if isinstance(scene.get("reactant_bindings"), list) else []
+            product_bindings = scene.get("product_bindings") if isinstance(scene.get("product_bindings"), list) else []
+            work_items.append((
+                "SEMANTIC_SCENE",
+                {
+                    "reaction_id": scene["provisional_reaction_id"],
+                    "reactant_object_ids": [row.get("figure_object_id") for row in reactant_bindings if isinstance(row, dict)],
+                    "product_object_ids": [row.get("figure_object_id") for row in product_bindings if isinstance(row, dict)],
+                    "evidence_refs": scene.get("provenance_ids", []),
+                    "condition_region_ids": [],
+                },
+                scene,
+            ))
+        for scene_kind, topology_row, semantic_scene in sorted(work_items, key=lambda item: str(item[1]["reaction_id"])):
             reaction_id = str(topology_row["reaction_id"])
-            reactants, reactant_errors = self._bind_role(topology_row.get("reactant_object_ids"), "REACTANT", mapping_by_object, structure_by_label_role)
-            products, product_errors = self._bind_role(topology_row.get("product_object_ids"), "PRODUCT", mapping_by_object, structure_by_label_role)
-            text_event_id = text_event_by_topology.get(reaction_id)
+            scene_mapping_by_object = {
+                str(row["figure_object_id"]): row
+                for row in [
+                    *(semantic_scene.get("reactant_bindings", []) if isinstance(semantic_scene, dict) and isinstance(semantic_scene.get("reactant_bindings"), list) else []),
+                    *(semantic_scene.get("product_bindings", []) if isinstance(semantic_scene, dict) and isinstance(semantic_scene.get("product_bindings"), list) else []),
+                ]
+                if isinstance(row, dict) and isinstance(row.get("figure_object_id"), str)
+            }
+            active_mapping_by_object = scene_mapping_by_object if scene_kind == "SEMANTIC_SCENE" else mapping_by_object
+            reactants, reactant_errors = self._bind_role(topology_row.get("reactant_object_ids"), "REACTANT", active_mapping_by_object, structure_by_label_role)
+            products, product_errors = self._bind_role(topology_row.get("product_object_ids"), "PRODUCT", active_mapping_by_object, structure_by_label_role)
+            text_event_id = semantic_scene.get("text_event_id") if isinstance(semantic_scene, dict) else text_event_by_topology.get(reaction_id)
             event = semantic_events.get(str(text_event_id)) if text_event_id is not None else None
             reaction_type = event.get("reaction_type") if isinstance(event, dict) and isinstance(event.get("reaction_type"), str) else None
             evidence_refs = _unique_strings(
@@ -556,7 +649,14 @@ class RdkitChemicalValidator(BaseModule):
                 "validation_messages": [],
                 "release_to_graph": False,
                 "evidence_refs": evidence_refs,
-                "provenance": {"comparison_method": "RDKit_MCS_BOND_ORDER_AWARE", "mcs_timeout_seconds": self.settings.mcs_timeout_seconds, "topology_reaction_id": reaction_id, "text_event_id": text_event_id},
+                "provenance": {
+                    "comparison_method": "RDKit_MCS_BOND_ORDER_AWARE",
+                    "mcs_timeout_seconds": self.settings.mcs_timeout_seconds,
+                    "topology_reaction_id": reaction_id if scene_kind == "TOPOLOGY_ASSISTED" else None,
+                    "text_event_id": text_event_id,
+                    "semantic_scene_id": semantic_scene.get("semantic_scene_id") if isinstance(semantic_scene, dict) else None,
+                    "participant_role_source": "TEXT_SEMANTIC_SCENE" if scene_kind == "SEMANTIC_SCENE" else "TOPOLOGY_ASSISTED_MAPPING",
+                },
             }
             messages: list[dict[str, Any]] = [*reactant_errors, *product_errors]
             if not reactants:
@@ -610,13 +710,13 @@ class RdkitChemicalValidator(BaseModule):
                 {
                     "evidence_id": f"rdkit-reaction-{sha256_value(reaction_id)[:16]}",
                     "producer": "rdkit_validator",
-                    "source_type": "TOPOLOGY_MAPPING_AND_RDKIT_MCS",
+                    "source_type": "TEXT_SEMANTIC_SCENE_AND_RDKIT_MCS" if scene_kind == "SEMANTIC_SCENE" else "TOPOLOGY_MAPPING_AND_RDKIT_MCS",
                     "source_ref": reaction_id,
                     "source_hash": None,
                     "page": None,
                     "bbox": None,
                     "field_paths": ["data.validated_reactions"],
-                    "notes": f"status={base['structure_consistency_status']}; mapped_atom_fraction={base['mapped_atom_fraction']}",
+                    "notes": f"scene_kind={scene_kind}; status={base['structure_consistency_status']}; mapped_atom_fraction={base['mapped_atom_fraction']}",
                 }
             )
             for message in base["validation_messages"]:

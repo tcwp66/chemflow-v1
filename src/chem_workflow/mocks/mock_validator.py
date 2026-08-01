@@ -6,7 +6,8 @@ from chem_workflow.statuses.common import ModuleStatus
 class MockValidator(ValidatorModule):
     def execute(self, context, inputs) -> ModuleExecution:
         resolutions = inputs["structure_resolver"]["data"]["resolutions"]
-        reactions = inputs["multimodal_mapper"]["data"]["provisional_reactions"]
+        # Structure validation now runs independently of topology/mapping.
+        reactions = inputs.get("multimodal_mapper", {"data": {"provisional_reactions": []}})["data"]["provisional_reactions"]
         structure_checks = [
             {
                 "target_id": item["target_id"],

@@ -1,0 +1,4 @@
+{
+  "registry_path": "../../../structure_abbreviation_registry.json",
+  "purpose": "Versioned display-abbreviation evidence for source-graph audits only; never a SMILES generation or repair source."
+}

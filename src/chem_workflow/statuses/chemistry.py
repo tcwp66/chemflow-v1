@@ -30,3 +30,48 @@ class ValidationStatus(StrEnum):
     REACTION_CONFLICT = "REACTION_CONFLICT"
     STRUCTURE_CONFLICT = "STRUCTURE_CONFLICT"
     NOT_RUN = "NOT_RUN"
+
+
+class IdentityEvidenceStatus(StrEnum):
+    """Paper-local identity state; it must not imply structural release."""
+
+    LABEL_ONLY = "LABEL_ONLY"
+    IMAGE_ONLY = "IMAGE_ONLY"
+    IMAGE_TEXT_LINKED = "IMAGE_TEXT_LINKED"
+    SI_DEFINED = "SI_DEFINED"
+    IDENTITY_CONTRADICTED = "IDENTITY_CONTRADICTED"
+
+
+class ConnectivityEvidenceStatus(StrEnum):
+    """Connectivity support is kept independent from identity and stereo."""
+
+    CANDIDATE = "CONNECTIVITY_CANDIDATE"
+    SUPPORTED = "CONNECTIVITY_SUPPORTED"
+    VALIDATED = "CONNECTIVITY_VALIDATED"
+    CONTRADICTED = "CONNECTIVITY_CONTRADICTED"
+
+
+class StereoEvidenceStatus(StrEnum):
+    NOT_APPLICABLE = "STEREO_NOT_APPLICABLE"
+    UNSPECIFIED = "STEREO_UNSPECIFIED"
+    CANDIDATE = "STEREO_CANDIDATE"
+    SUPPORTED = "STEREO_SUPPORTED"
+    VALIDATED = "STEREO_VALIDATED"
+    CONTRADICTED = "STEREO_CONTRADICTED"
+
+
+class EvidenceSupportStatus(StrEnum):
+    SPARSE = "EVIDENCE_SPARSE"
+    PARTIAL = "EVIDENCE_PARTIAL"
+    SUPPORTED = "EVIDENCE_SUPPORTED"
+    STRONG = "EVIDENCE_STRONG"
+    CONTRADICTED = "EVIDENCE_CONTRADICTED"
+
+
+class EvidenceReleaseTier(StrEnum):
+    """Non-releasing sidecar tiers; the formal graph policy remains authoritative."""
+
+    VALIDATED = "VALIDATED"
+    SUPPORTED_CANDIDATE = "SUPPORTED_CANDIDATE"
+    UNRESOLVED = "UNRESOLVED"
+    CONTRADICTED = "CONTRADICTED"

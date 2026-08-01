@@ -1,8 +1,8 @@
-release_id: chemflow-test-candidate-2
+release_id: chemflow-test-candidate-3
 schema_version: "2.0.0"
 unknown_fields: REJECT
 artifact_envelope:
-  required_fields: [schema_name, schema_version, producer_module, producer_version, run_id, stage_id, status, created_at, data, provenance, issues, metrics]
+  required_fields: [schema_name, schema_version, artifact_id, producer_module, producer_version, run_id, stage_id, input_fingerprints, config_fingerprints, model_weight_sha256, status, created_at, data, payload, provenance, issues, warnings, errors, metrics]
 legacy_policy:
   mutate_legacy_files: false
   reuse_legacy_files: false
@@ -10,9 +10,17 @@ legacy_policy:
 artifacts:
   document_layout: {schema_name: chem_workflow.document_layout, producer_module: document_parser, version_field: normalizer_version}
   chemical_semantics: {schema_name: chem_workflow.chemical_semantics, producer_module: semantic_parser, version_field: parser_version}
+  paper_evidence_index: {schema_name: chem_workflow.paper_evidence_index, producer_module: paper_evidence_indexer, version_field: index_version}
+  candidate_evidence_bundles: {schema_name: chem_workflow.candidate_evidence_bundles, producer_module: candidate_evidence_retriever, version_field: bundle_version}
+  evidence_arbitration: {schema_name: chem_workflow.evidence_arbitration, producer_module: evidence_arbitrator, version_field: arbitrator_version}
   symbol_definitions: {schema_name: chem_workflow.symbol_definitions, producer_module: symbol_definition_resolver, version_field: resolver_version}
   reaction_topology: {schema_name: chem_workflow.reaction_topology, producer_module: topology_parser, version_field: parser_version}
+  refined_arrow_shafts: {schema_name: chem_workflow.refined_arrow_shafts, producer_module: topology_resume, version_field: resolver_version, optional: true}
+  clustered_arrowhead_candidates: {schema_name: chem_workflow.clustered_arrowhead_candidates, producer_module: topology_resume, version_field: resolver_version, optional: true}
+  shaft_head_associations: {schema_name: chem_workflow.shaft_head_associations, producer_module: topology_resume, version_field: resolver_version, optional: true}
   multimodal_mapping: {schema_name: chem_workflow.multimodal_mapping, producer_module: multimodal_mapper, version_field: mapper_version}
+  reaction_scene: {schema_name: chem_workflow.reaction_scene, producer_module: reaction_scene, version_field: scene_version}
+  ai_scene_plan: {schema_name: chem_workflow.ai_scene_plan, producer_module: ai_scene_planner, version_field: planner_version, optional: true}
   structure_segments: {schema_name: chem_workflow.structure_segment, producer_module: structure_segmenter, version_field: segmenter_version}
   crop_qc: {schema_name: chem_workflow.crop_qc, producer_module: crop_qc, version_field: qc_version}
   ocsr_candidates: {schema_name: chem_workflow.ocsr_candidates, producer_module: ocsr, version_field: ocsr_version}
@@ -20,4 +28,42 @@ artifacts:
   validated_structures: {schema_name: chem_workflow.rdkit_validation, producer_module: validator, version_field: validator_version}
   validated_reactions: {schema_name: chem_workflow.rdkit_validation, producer_module: validator, version_field: validator_version}
   visual_structure_review: {schema_name: chem_workflow.visual_structure_review, producer_module: visual_structure_reviewer, version_field: reviewer_version}
+  visual_review_validation: {schema_name: chem_workflow.visual_review_validation, producer_module: visual_structure_reviewer, version_field: reviewer_version}
+  depiction_equivalence_report: {schema_name: chem_workflow.depiction_equivalence_report, producer_module: visual_structure_reviewer, version_field: reviewer_version}
+  structure_identity_resolution: {schema_name: chem_workflow.structure_identity_resolution, producer_module: structure_identity_resolver, version_field: resolver_version}
+  confirmed_structure_pool: {schema_name: chem_workflow.confirmed_structure_pool, producer_module: structure_identity_resolver, version_field: resolver_version}
+  structure_confirmation_fingerprints: {schema_name: chem_workflow.structure_confirmation_fingerprints, producer_module: structure_identity_resolver, version_field: resolver_version}
+  structure_identity_recovery_queue: {schema_name: chem_workflow.structure_identity_recovery_queue, producer_module: structure_identity_resolver, version_field: resolver_version}
+  structure_label_binding: {schema_name: chem_workflow.structure_label_binding, producer_module: structure_identity_resolver, version_field: resolver_version}
+  reaction_mapping_candidates: {schema_name: chem_workflow.reaction_mapping_candidates, producer_module: structure_identity_resolver, version_field: resolver_version}
+  graph_csv_release_report: {schema_name: chem_workflow.graph_csv_release_report, producer_module: structure_identity_resolver, version_field: resolver_version}
+  confirmed_structures_export_report: {schema_name: chem_workflow.confirmed_structures_export_report, producer_module: structure_identity_resolver, version_field: resolver_version}
+  verified_partial_records: {schema_name: chem_workflow.verified_partial_records, producer_module: partial_results_resume_resolver, version_field: resolver_version, optional: true}
+  partial_verified_results_report: {schema_name: chem_workflow.partial_verified_results_report, producer_module: partial_results_resume_resolver, version_field: resolver_version, optional: true}
+  stereo_evidence: {schema_name: chem_workflow.stereo_evidence, producer_module: stereo_evidence, version_field: resolver_version}
   reaction_graph: {schema_name: chem_workflow.reaction_graph, producer_module: reaction_graph, version_field: graph_builder_version}
+  figure_labels: {schema_name: chem_workflow.figure_labels, producer_module: figure_label_resolver, version_field: resolver_version}
+  figure_layout: {schema_name: chem_workflow.figure_layout, producer_module: figure_label_resolver, version_field: resolver_version}
+  structure_label_mapping: {schema_name: chem_workflow.structure_label_mapping, producer_module: figure_label_resolver, version_field: resolver_version}
+  label_review_queue: {schema_name: chem_workflow.label_review_queue, producer_module: figure_label_resolver, version_field: resolver_version}
+  label_resolution_report: {schema_name: chem_workflow.label_resolution_report, producer_module: figure_label_resolver, version_field: resolver_version}
+  scope_semantics: {schema_name: chem_workflow.scope_semantics, producer_module: scope_semantic_resolver, version_field: resolver_version}
+  pair_tasks: {schema_name: chem_workflow.scope_pair_tasks, producer_module: scope_series_expander, version_field: expander_version}
+  reaction_instances: {schema_name: chem_workflow.reaction_instances, producer_module: scope_reaction_instance_builder, version_field: builder_version}
+  scope_card_result_bindings_v2: {schema_name: chem_workflow.scope_card_result_bindings_v2, producer_module: scope_card_result_binding_resolver_v2, version_field: v2_contract_version, optional: true}
+  scope_semantics_v2: {schema_name: chem_workflow.scope_semantics_v2, producer_module: scope_semantic_resolver_v2, version_field: v2_contract_version, optional: true}
+  curated_scope_semantic_evidence_v2: {schema_name: chem_workflow.curated_scope_semantic_evidence_v2, producer_module: scope_semantic_attestation_v2, version_field: v2_contract_version, optional: true}
+  multimodal_binding_resolution_v2: {schema_name: chem_workflow.multimodal_binding_resolution_v2, producer_module: multimodal_binding_resolver_v2, version_field: v2_contract_version, optional: true}
+  scope_pair_tasks_v2: {schema_name: chem_workflow.scope_pair_tasks_v2, producer_module: scope_series_expander_v2, version_field: v2_contract_version, optional: true}
+  reaction_instances_v2: {schema_name: chem_workflow.reaction_instances_v2, producer_module: scope_reaction_instance_builder_v2, version_field: builder_version, optional: true}
+  scope_csv_export_v2: {schema_name: chem_workflow.scope_csv_export_v2, producer_module: scope_csv_exporter_v2, version_field: exporter_version, optional: true}
+  codex_direct_delivery: {schema_name: chem_workflow.codex_direct_delivery, producer_module: codex_direct_delivery, version_field: exporter_version, optional: true}
+  structure_state_machine: {schema_name: chem_workflow.structure_state_machine, producer_module: structure_state_machine, version_field: state_machine_version}
+  source_evidence_recovery_requests: {schema_name: chem_workflow.source_evidence_recovery_requests, producer_module: source_evidence_recovery_planner, version_field: planner_version, optional: true}
+  generator_candidate_import: {schema_name: chem_workflow.generator_candidate_import, producer_module: generator_candidate_import, version_field: importer_version}
+  structure_delta_validation: {schema_name: chem_workflow.structure_delta_validation, producer_module: structure_delta_validator, version_field: validator_version}
+  reaction_atom_mapping_validation: {schema_name: chem_workflow.reaction_atom_mapping_validation, producer_module: reaction_atom_mapping_validator, version_field: validator_version}
+  coverage_audit: {schema_name: chem_workflow.coverage_audit, producer_module: coverage_auditor, version_field: auditor_version}
+  condition_observations: {schema_name: chem_workflow.condition_observations, producer_module: semantic_condition_observer, version_field: contract_version, optional: true}
+  condition_structuring: {schema_name: chem_workflow.condition_structuring, producer_module: condition_structuring, version_field: compiler_version, optional: true}
+  aho_csv_export: {schema_name: chem_workflow.aho_csv_export, producer_module: aho_csv_exporter, version_field: exporter_version, optional: true}

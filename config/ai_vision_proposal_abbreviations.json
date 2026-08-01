@@ -1,0 +1,23 @@
+{
+  "registry_id": "chemflow-ai-vision-proposal-abbreviations",
+  "registry_version": "1.0.0",
+  "purpose": "Controlled display-abbreviation expansion solely for source-hash-bound AI Vision candidate proposals after real OCSR failure. It never selects a candidate or grants release.",
+  "allowed_abbreviations": [
+    {
+      "canonical_abbreviation": "Ph",
+      "display_variants": ["Ph", "phenyl"],
+      "kind": "ATTACHED_FRAGMENT",
+      "expansion_smiles": "[*:1]c1ccccc1",
+      "visual_expansion_description": "phenyl group: a six-membered aromatic ring attached through one ring carbon",
+      "expansion_policy": "FIXED_VISIBLE_ABBREVIATION_ONLY"
+    },
+    {
+      "canonical_abbreviation": "BF4",
+      "display_variants": ["BF4", "tetrafluoroborate"],
+      "kind": "DISCRETE_COUNTERION",
+      "expansion_smiles": "[B-](F)(F)(F)F",
+      "visual_expansion_description": "tetrafluoroborate counterion: one boron centre with four fluorine atoms",
+      "expansion_policy": "FIXED_VISIBLE_ABBREVIATION_ONLY"
+    }
+  ]
+}

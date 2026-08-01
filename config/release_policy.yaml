@@ -1,14 +1,250 @@
 policy_id: chemflow-release-policy-v1
-policy_version: "1.1.0"
+policy_version: "1.14.0"
+stereochemistry:
+  # strict_stereo: final isomeric structures require document-bound evidence.
+  # connectivity_allowed: a graph may retain a connectivity-only node, but the
+  # formal CSV still never writes unconfirmed isomeric SMILES.
+  mode: strict_stereo
+  release_to_csv_requires_stereo: true
 immutable_rules:
   ai_may_modify_release_flags: false
-  ai_may_generate_smiles: false
+  # AI may return candidates only through the strict structure-state-machine:
+  # after all program checks fail a MolScribe candidate, or after the blind
+  # Universal Reviewer rejects it.  Every returned candidate re-enters the
+  # full program validator and independent reviewer before Graph/CSV.
+  ai_may_generate_smiles: true
+  # A blinded Universal Reviewer may return one repaired SMILES or structured
+  # source-locant/RDKit-atom CIP targets only with a REPAIR decision. The
+  # materialized result is a raw candidate and never a release mutation.
+  ai_may_repair_smiles: true
+  ai_may_encode_literal_stereo_tags: false
+  rdkit_owns_cip_target_materialization: true
+  # These evidence-dependent checks may be adjudicated by the independent
+  # Reviewer. PASS and NOT_APPLICABLE satisfy the delegated gate; FAIL and
+  # INSUFFICIENT_EVIDENCE remain blocking.
+  ai_may_adjudicate_semantic_checks:
+    - formula_hrms
+    - name_scaffold_substitution
+    - protecting_group_lifecycle
+    - stereochemistry
+    - cross_page_identity
+  # A source-only Codex worker may recover typed facts when structured
+  # evidence is missing.  It never receives candidate structures and cannot
+  # generate/repair SMILES, adjudicate correctness, or mutate release state.
+  ai_may_recover_source_evidence: true
+  source_evidence_recovery_may_see_candidate_structures: false
+  source_evidence_recovery_may_generate_smiles: false
+  source_evidence_recovery_may_modify_release_flags: false
   file_review_may_modify_release_flags: false
   file_review_may_generate_smiles: false
   graph_must_be_ready_for_csv: true
   unknown_schema_fields_allowed: false
   mock_or_fixture_fallback_allowed: false
+# The user has authorized non-formal CODEX_DIRECT_DELIVERY for future PDFs.
+# Every run still records and verifies its exact source PDF SHA-256; this
+# removes only the requirement to pre-register each hash.  Direct-delivery
+# output remains non-formal and cannot satisfy the formal Graph/AHO CSV path.
+codex_direct_delivery_global_authorization:
+  override_id: codex_direct_delivery_all_documents
+  authorized_by_user: true
+  delivery_mode: CODEX_DIRECT_DELIVERY
+  scope: ALL_DOCUMENTS
+  formal_release: false
+  review_mode: CODEX_SELF_REVIEW
+  manual_review_required: false
+  legacy_topology_and_evidence_gates_required: false
+  codex_authorizations:
+    label_binding: true
+    reaction_pairing: true
+    visible_abbreviation_expansion: true
+    smiles_repair: true
+    smiles_audit: true
+  required_audit_fields:
+    - source_pdf_sha256
+    - source_image_sha256
+    - reactant_source_crop_sha256
+    - molscribe_raw_candidate
+    - template_audits
+    - reaction_audit
+    - structure_audit
+    - field_evidence
+    - codex_action
+    - repair_reason
+    - codex_review_note
+
+# Historical per-document authorizations are retained for provenance of older
+# runs.  New documents use the explicit ALL_DOCUMENTS authorization above.
+codex_direct_delivery_overrides:
+  - override_id: gao_2025_anie202512405_codex_direct_delivery
+    document_id: gao_2025_anie202512405
+    source_pdf_sha256: 4d335d575a41668f3017838170cff8df1fa9a0d1c29eb3b83cd827d066eba33a
+    delivery_mode: CODEX_DIRECT_DELIVERY
+    authorized_by_user: true
+    scope: THIS_DOCUMENT_SHA256_ONLY
+    formal_release: false
+    review_mode: CODEX_SELF_REVIEW
+    manual_review_required: false
+    legacy_topology_and_evidence_gates_required: false
+    codex_authorizations:
+      label_binding: true
+      reaction_pairing: true
+      visible_abbreviation_expansion: true
+      smiles_repair: true
+      smiles_audit: true
+    required_audit_fields:
+      - source_pdf_sha256
+      - source_image_sha256
+      - molscribe_raw_candidate
+      - codex_action
+      - repair_reason
+      - codex_review_note
+  - override_id: kang_2025_anie202503908_codex_direct_delivery
+    document_id: kang_2025_anie202503908
+    source_pdf_sha256: c75f6de697f42a7de36d47a46ddb97b2fc3292915602052e7a7cb9343737b01c
+    delivery_mode: CODEX_DIRECT_DELIVERY
+    authorized_by_user: true
+    scope: THIS_DOCUMENT_SHA256_ONLY
+    formal_release: false
+    review_mode: CODEX_SELF_REVIEW
+    manual_review_required: false
+    legacy_topology_and_evidence_gates_required: false
+    codex_authorizations:
+      label_binding: true
+      reaction_pairing: true
+      visible_abbreviation_expansion: true
+      smiles_repair: true
+      smiles_audit: true
+    required_audit_fields:
+      - source_pdf_sha256
+      - source_image_sha256
+      - molscribe_raw_candidate
+      - codex_action
+      - repair_reason
+      - codex_review_note
+  - override_id: cao_2025_anie202507542_codex_direct_delivery
+    document_id: cao_2025_anie202507542
+    source_pdf_sha256: cc25db48e691b423046b695973bf8370a69e97066ef2941627b9500eaf7361e8
+    delivery_mode: CODEX_DIRECT_DELIVERY
+    authorized_by_user: true
+    scope: THIS_DOCUMENT_SHA256_ONLY
+    formal_release: false
+    review_mode: CODEX_SELF_REVIEW
+    manual_review_required: false
+    legacy_topology_and_evidence_gates_required: false
+    codex_authorizations:
+      label_binding: true
+      reaction_pairing: true
+      visible_abbreviation_expansion: true
+      smiles_repair: true
+      smiles_audit: true
+    required_audit_fields:
+      - source_pdf_sha256
+      - source_image_sha256
+      - reactant_source_crop_sha256
+      - molscribe_raw_candidate
+      - template_audits
+      - reaction_audit
+      - field_evidence
+      - codex_action
+      - repair_reason
+      - codex_review_note
+  - override_id: phosphine_2025_anie202509549_codex_direct_delivery
+    document_id: phosphine_2025_anie202509549
+    source_pdf_sha256: 5e2290ed2df2a22c4ffcdff46af16383ba0bdf1475912b0cedaa6a3e1fa7fbe0
+    delivery_mode: CODEX_DIRECT_DELIVERY
+    authorized_by_user: true
+    scope: THIS_DOCUMENT_SHA256_ONLY
+    formal_release: false
+    review_mode: CODEX_SELF_REVIEW
+    manual_review_required: false
+    legacy_topology_and_evidence_gates_required: false
+    codex_authorizations:
+      label_binding: true
+      reaction_pairing: true
+      visible_abbreviation_expansion: true
+      smiles_repair: true
+      smiles_audit: true
+    required_audit_fields:
+      - source_pdf_sha256
+      - source_image_sha256
+      - reactant_source_crop_sha256
+      - molscribe_raw_candidate
+      - template_audits
+      - reaction_audit
+      - field_evidence
+      - codex_action
+      - repair_reason
+      - codex_review_note
 rules:
+  - id: AI_SCENE_PLAN_GEOMETRY_ONLY
+    when: ai_scene_plan_has_hash_bound_figure_geometry_and_no_identity_or_release_fields
+    action: ROUTE_ONLY_PLANNED_INSTANCE_CROPS_TO_EXISTING_CROP_QC
+  - id: AI_SCENE_PLAN_INVALID_OR_INSUFFICIENT
+    when: ai_scene_plan_missing_or_invalid_or_low_confidence_or_source_image_hash_mismatch
+    action: REVIEW_REQUIRED_WITHOUT_DECIMER_FALLBACK_WHEN_PLAN_PREFERRED
+  - id: SEMANTIC_SCENE_ELIGIBILITY
+    when: text_caption_or_table_semantics_classifies_visual_scene_before_segmentation
+    action: ROUTE_REACTION_AND_SCOPE_ONLY_TO_OCSR
+  - id: SINGLE_PRIMARY_VISUAL_RDKIT_PASS
+    when: crop_qc_pass_and_molscribe_candidate_and_rdkit_connectivity_pass_and_symbol_definition_pass_and_visual_exact_or_connectivity_match_and_topology_binding_unique_and_provenance_complete
+    action: AUTO_RELEASE
+  - id: MOLSCRIBE_ONLY_RDKIT_VISUAL_GATE
+    when: molscribe_candidate_available_and_rdkit_parse_and_source_vs_backrender_visual_review_required
+    action: CONTINUE_TO_RDKIT_AND_VISUAL_REVIEW
+  - id: MOLSCRIBE_ONLY_REVIEW_FAILURE
+    when: molscribe_failed_or_invalid_or_visual_mismatch_or_visual_evidence_insufficient_or_unresolved_symbol_or_stereo_or_complex_component_risk
+    action: HUMAN_REVIEW_REQUIRED
+  - id: STRICT_AI_STRUCTURE_GENERATION
+    when: molscribe_candidate_fails_complete_program_validation_or_universal_reviewer_returns_REJECT_and_hash_bound_generator_request_is_emitted
+    action: RETURN_ONE_TO_THREE_CANDIDATES_THEN_REPEAT_COMPLETE_PROGRAM_VALIDATION
+  - id: STRICT_UNIVERSAL_REVIEW
+    when: program_owned_checks_pass_and_hash_bound_blind_reviewer_request_is_emitted
+    action: REVIEWER_MAY_ADJUDICATE_DELEGATED_SEMANTIC_CHECKS_AND_RETURN_PASS_REPAIR_REJECT_OR_INSUFFICIENT_EVIDENCE
+  - id: UNIVERSAL_REVIEWER_SMILES_REPAIR
+    when: reviewer_returns_REPAIR_with_one_hash_bound_repaired_smiles
+    action: INSERT_AS_RAW_LOCAL_REPAIR_CANDIDATE_THEN_REPEAT_RDKIT_BACKRENDER_STEREO_IDENTITY_AND_FRESH_UNIVERSAL_REVIEW
+  - id: UNIVERSAL_REVIEWER_STEREO_CIP_REPAIR
+    when: reviewer_returns_REPAIR_with_unique_source_locant_to_atom_index_R_or_S_targets
+    action: MATERIALIZE_AT_ATAT_ONLY_WITH_PINNED_RDKIT_THEN_IMPORT_AS_RAW_LOCAL_REPAIR_CANDIDATE_AND_REPEAT_ALL_VALIDATION
+  - id: UNIVERSAL_REVIEWER_SEMANTIC_CHECKS
+    when: reviewer_returns_all_delegated_semantic_checks
+    action: PASS_OR_NOT_APPLICABLE_SATISFIES_THE_CHECK_FAIL_OR_INSUFFICIENT_EVIDENCE_BLOCKS
+  - id: UNIVERSAL_REVIEWER_REQUEST_PREFLIGHT
+    when: canonical_reviewer_requests_are_hash_bound_to_ascii_safe_dispatch_requests_after_utf8_hash_blindness_and_contract_validation
+    action: DISPATCH_ONLY_PREFLIGHT_READY_REQUESTS_AND_IMPORT_ONLY_RECEIPTS_BOUND_TO_THE_CURRENT_DISPATCH_HASH
+  - id: SOURCE_ONLY_EVIDENCE_RECOVERY
+    when: missing_unique_printed_label_without_hash_bound_event_role_or_figure_object_identity_or_missing_typed_semantic_evidence_prevents_a_legal_generator_or_universal_reviewer_request
+    action: DISPATCH_SOURCE_ONLY_HASH_BOUND_RECOVERY_THEN_REENTER_PROGRAM_VALIDATION_AND_FRESH_UNIVERSAL_REVIEW
+  - id: UNNUMBERED_SCHEME_STRUCTURE_IDENTITY
+    when: source_prints_no_compound_label_and_crop_is_uniquely_bound_by_event_role_or_figure_object_coordinates_and_crop_hash
+    action: SET_LABEL_NOT_APPLICABLE_AND_CONTINUE_NORMAL_VALIDATION_WITHOUT_INVENTING_A_LABEL
+  - id: SOURCE_EVIDENCE_RECOVERY_BLINDNESS
+    when: recovery_request_contains_candidate_smiles_ocsr_output_rdkit_render_prior_decision_repair_history_or_release_state
+    action: REJECT_REQUEST_AND_REGENERATE_FROM_CURRENT_STATE_MACHINE
+  - id: SOURCE_EVIDENCE_RECOVERY_RECEIPT_BINDING
+    when: recovery_receipt_is_not_bound_to_the_current_request_and_exact_source_file_hashes
+    action: REJECT_RECEIPT_AS_STALE_OR_UNTRUSTED
+  - id: HISTORICAL_DECISION_NOT_CURRENT_REVIEW
+    when: historical_or_migrated_decision_lacks_the_current_recovery_or_reviewer_request_hash
+    action: RETAIN_AS_CANDIDATE_PROVENANCE_ONLY_AND_MARK_CURRENT_REVIEW_NOT_RUN
+  - id: AI_VISION_ABBREVIATION_VISUAL_EQUIVALENCE
+    when: ai_vision_candidate_uses_only_source_visible_versioned_abbreviation_and_independent_blind_review_compares_the_fixed_visual_expansion
+    action: CONTINUE_TO_STEREO_AND_GRAPH_GATES
+  - id: AI_VISION_CANDIDATE_REJECTION
+    when: ai_vision_source_hash_mismatch_or_ai_vision_rdkit_failure_or_ai_vision_unresolved_markush
+    action: BLOCKED_FROM_RELEASE
+  - id: SINGLE_PRIMARY_STEREO_UNRESOLVED
+    when: connectivity_passes_but_rdkit_or_visual_or_explicit_stereo_evidence_is_incomplete
+    action: CONNECTIVITY_ONLY_OR_HUMAN_REVIEW
+  - id: STEREO_EVIDENCE_GATE
+    when: validated_structure_requires_stereo_evidence_record_before_reaction_graph
+    action: BLOCKED_FROM_REACTION_GRAPH_OR_CONNECTIVITY_ONLY_NODE
+  - id: MULTICENTER_STEREO_LOCANT_MAPPING
+    when: document_reports_multiple_locanted_stereocenters_without_unique_source_locant_to_rdkit_atom_mapping
+    action: STEREO_LOCANT_MAPPING_REQUIRED_AND_BLOCK_ISOMERIC_RELEASE
+  - id: CODEX_DIRECT_UNCONFIRMED_ATOM_STEREO
+    when: direct_delivery_structure_contains_atom_chirality_without_complete_source_bound_cip_and_visual_evidence
+    action: ARCHIVE_ORIGINAL_ISOMERIC_SMILES_AND_DELIVER_CONNECTIVITY_ONLY_WITH_FORMAL_RELEASE_FALSE
   - id: DUAL_OCSR_VISUAL_RDKIT_AUTO_PASS
     when: dual_ocsr_isomorphic_and_visual_pass_and_rdkit_connectivity_pass
     action: AUTO_RELEASE
@@ -35,10 +271,37 @@ rules:
     action: BLOCKED_FROM_RELEASE
   - id: SOURCE_EVIDENCE_INSUFFICIENT
     when: source_image_or_text_evidence_insufficient
-    action: HUMAN_REVIEW_REQUIRED
+    action: SOURCE_ONLY_RECOVERY_THEN_REVALIDATE_OR_BLOCK_AS_NOT_FOUND_CONFLICT_UNREADABLE
   - id: VISUAL_REVIEW_FAILURE
     when: visual_review_failed
     action: BLOCKED_FROM_REACTION_GRAPH
   - id: GRAPH_NOT_READY
     when: reaction_graph_not_ready_for_export
     action: BLOCKED_FROM_CSV
+  - id: FORMAL_DELIVERY_SEAL
+    when: frozen_csv_contract_matches_and_every_nonempty_csv_field_has_provenance_and_ready_graph_records_are_accounted
+    action: EMIT_HASH_BOUND_DELIVERY_MANIFEST_WITHOUT_CHANGING_RELEASE_FLAGS
+  - id: CODEX_DIRECT_FIELD_LEVEL_CONDITIONS
+    when: source_bound_nonformal_reaction_has_any_subset_of_condition_fields
+    action: EMIT_EVERY_SUPPORTED_FIELD_WITH_STATUS_AND_PROVENANCE_PRESERVE_CONFLICTS_AND_NEVER_SUPPRESS_ROW_FOR_MISSING_CONDITION
+  - id: DETERMINISTIC_CONDITION_STRUCTURING
+    when: hash_bound_condition_observations_have_explicit_applicability_selectors
+    action: COMPILE_PAPER_DEFAULT_FIGURE_TEMPLATE_RECORD_OVERRIDE_AND_OPTIMIZATION_LAYERS_WITHOUT_SOURCE_PRIORITY_OR_RELEASE_AUTHORITY
+  - id: CONDITION_SELECTOR_OR_SOURCE_CONFLICT
+    when: condition_selector_is_unresolved_or_multiple_source_bound_values_disagree_without_explicit_applicability_override
+    action: RETAIN_PARTIAL_OUTPUT_AND_ALL_OBSERVATIONS_MARK_REVIEW_REQUIRED_WITHOUT_SUPPRESSING_NONFORMAL_ROW
+  - id: SCOPE_INSTANCE_V2_CONTRACT
+    when: scope_instance_artifact_is_not_reaction_instances_v2_or_v2_preflight_fails
+    action: SCOPE_INSTANCE_CONTRACT_MISMATCH
+  - id: SCOPE_INSTANCE_V2_FORMAL_GATE
+    when: scope_instance_status_is_not_FORMAL_REACTION_READY_or_release_to_graph_or_release_to_csv_is_false
+    action: BLOCKED_FROM_GRAPH_AND_FORMAL_CSV
+  - id: SCOPE_INSTANCE_V2_PARTIAL_ROUTE
+    when: scope_instance_status_is_PARTIAL_REACTION_VERIFIED
+    action: PARTIAL_REACTION_RESULTS_CSV_ONLY
+  - id: SCOPE_INSTANCE_V2_FIELD_LEVEL_PARTIAL_CONDITIONS
+    when: source_reviewed_product_and_reaction_binding_are_confirmed_and_one_or_more_condition_fields_are_unresolved
+    action: EMIT_PARTIAL_REACTION_RESULTS_WITH_CONFIRMED_FIELDS_AND_FIELD_LEVEL_PROVENANCE_ONLY
+  - id: SCOPE_INSTANCE_V2_DELIVERY_SEAL
+    when: scope_v2_csv_contract_matches_and_every_built_instance_is_accounted_for_as_formal_partial_or_audit_only
+    action: EMIT_HASH_BOUND_SCOPE_DELIVERY_MANIFEST_WITHOUT_CHANGING_RELEASE_FLAGS

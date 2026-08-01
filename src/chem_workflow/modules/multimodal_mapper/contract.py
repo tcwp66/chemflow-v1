@@ -12,6 +12,7 @@ class MultimodalMapperModule(BaseModule):
             "document_id": "unavailable-document",
             "source_semantics_path": None,
             "source_topology_path": None,
+            "source_figure_labels_path": None,
             "mapping_output_path": None,
             "mapper_version": "unavailable",
             "mappings": [],

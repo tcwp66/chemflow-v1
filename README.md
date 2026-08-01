@@ -4,7 +4,100 @@ Schema-first, deterministic reaction-extraction workflow. Models generate
 auditable candidates only; the ordinary Python pipeline controls the fixed
 stage order and preserves explicit failures and unresolved objects.
 
-## Current implemented boundary
+## Chemistry-first target workflow (incremental V2)
+
+V2 is one chemistry-first processing path. The existing MinerU document-layout
+artifact is its only parser input today: this upgrade deliberately does not
+introduce a multi-parser merge or a second parser workflow. All downstream
+stages read public, content-hashed artifacts rather than parser-private files.
+
+```text
+                         PDF main article + optional SI layout
+                                          |
+                                          v
+                    MinerU document layout + chemical semantics
+                                          |
+                                          v
+                         PaperEvidenceIndexer (public artifacts)
+                    compound / reaction / abbreviation / condition registries
+                                          |
+             +----------------------------+----------------------------+
+             |                                                         |
+             v                                                         v
+Reaction candidate + semantic scene -> scene-bound segments -> Crop QC -> OCSR
+                                                               |
+                                                               v
+  CandidateEvidenceRetriever <----- existing RDKit, visual, and stereo evidence
+             |
+             v
+ EvidenceArbitrator -> validated / supported / unresolved / contradicted sidecars
+
+Existing formal branch (unchanged):
+OCSR -> structure resolver -> RDKit -> visual + stereo gates -> Reaction Graph -> formal CSV
+```
+
+`Paddle` and `Marker` are intentionally out of scope for this V2 increment.
+The optional SI input is another public layout artifact, not a parser-specific
+branch, and its path and hash are retained in the evidence-index manifest.
+
+`Reaction Candidate Detection` first enumerates bounded reaction hypotheses
+from templates, text, topology, figures, tables, and SI. A relation such as
+`1 + 4 -> 5` supplied by an approved template is recorded as
+`TEMPLATE_ROLE_ASSOCIATED`: it is the confirmed template-role anchor for
+candidate discovery and local evidence retrieval, not a generic
+“template-side association unconfirmed” state. It is nevertheless
+non-releasing. The V2 chemical-semantic relation from explicit body text,
+table rows, captions, and cross-references establishes the reaction role;
+physical arrow analysis is a separate provenance-bearing observation with the
+statuses *supports*, *directly conflicts*, or *not available*. A curved,
+decorative, missing, or OCR-obscured arrow never blocks an otherwise cited
+semantic relation, nor may it choose between multiple semantic relations.
+
+The `Canonical Document Contract` feeds a paper-level evidence index and
+paper-local compound, reaction, abbreviation, and condition registries. Every
+entry is addressable by `evidence_id`, input-document hash, page, bbox or text
+span, parser provenance, and content hash. `Reaction Candidate Detection` and
+the `Chemical Semantic Layer` use this index to retrieve only candidate-local
+evidence rather than repeatedly processing the complete paper.
+
+The `Chemical Semantic Layer` is responsible for extracting—not inventing—text
+relations and conditions (`OpenChemIE`), resolving symbol and abbreviation
+definitions (`SymbolResolver`), and retrieving label-bound stereo evidence
+(`StereoResolver`). `Reaction Scene Builder` then combines only compatible
+local evidence into a source-grounded scene. Its role evidence priority is:
+explicit body/table relation, figure title/caption/cross-reference, confirmed
+template/condition relation, then optional visual topology and OCR labels.
+Visual topology can support or refute a semantic claim, but does not become a
+collective hard prerequisite; a direct contradiction is review-required.
+Its candidate-local evidence order for retrieval remains exact label, same
+Figure/Scheme/Table, same scene, adjacent caption, local body text, paper-wide
+label reference, SI record, symbol definition, template/conditions, then
+stereo evidence.
+
+`Adaptive Crop` receives only scene-bound structure targets, records its crop
+QC decision, and supplies accepted crops to candidate-only `MolScribe` OCSR.
+`RDKit Validation` checks those candidates without repairing or authoring a
+SMILES. The required source-versus-backrender visual review and strict,
+label-bound stereo gate remain part of the validation-to-graph handoff; the
+diagram does not weaken or omit them. A deterministic evidence arbitrator
+emits `VALIDATED`, `SUPPORTED_CANDIDATE`, `UNRESOLVED`, or `CONTRADICTED`.
+Only a graph record that satisfies the frozen release policy and is
+`READY_FOR_EXPORT` can reach the formal CSV; every other result remains in
+the audit output with its provenance and blocking reason.
+
+This increment implements the paper evidence index, candidate-local retrieval,
+immutable candidate store, deterministic evidence arbitration, tiered sidecar
+exports, optional SI-layout indexing, and a template-free semantic-scene
+entrance as public CLI stages. A standalone scene requires a confirmed text
+reaction event, exactly one explicitly cited Figure/Scheme, and one confirmed
+visual label binding for every declared participant. It then follows the same
+OCSR, RDKit, visual/stereo, Reaction Graph, and CSV gates as a template-backed
+reaction. Text-only or table-only claims without a uniquely bound displayed
+structure remain evidence/audit records rather than formal reactions. The
+upgrade is additive, preserves frozen envelopes and release policy, and does
+not modify the legacy article-first workflow.
+
+## Existing implemented extraction core
 
 ```text
 PDF -> MinerU -> document_layout.json
@@ -18,6 +111,40 @@ chemical_semantics + structure_segments + ocsr_candidates
   -> symbol_observations.json -> symbol_definitions.json -> candidate arbitration
   -> RDKit validation -> validated_structures.json + validated_reactions.json
 ```
+
+## V2 evidence-sidecar commands
+
+These three commands form the additive paper-local evidence path. They consume
+only public artifacts, preserve raw OCSR strings, and never write to the
+formal reaction graph or formal CSV.
+
+```powershell
+python -m chem_workflow paper-evidence-index `
+  --document-layout D:\runs\document_layout.json `
+  --chemical-semantics D:\runs\chemical_semantics.json `
+  --si-layout D:\runs\supporting_information_layout.json `
+  --output-root D:\runs
+
+python -m chem_workflow candidate-evidence-bundles `
+  --paper-evidence-index D:\runs\<index-run>\artifacts\paper_evidence_index\paper_evidence_index.json `
+  --crop-qc D:\runs\crop_qc.json `
+  --ocsr-candidates D:\runs\ocsr_candidates.json `
+  --validated-structures D:\runs\validated_structures.json `
+  --visual-structure-review D:\runs\visual_structure_review.json `
+  --stereo-evidence D:\runs\stereo_evidence.json `
+  --output-root D:\runs
+
+python -m chem_workflow evidence-arbitrate `
+  --candidate-evidence D:\runs\<bundle-run>\artifacts\candidate_evidence\candidate_evidence_bundles.json `
+  --output-root D:\runs
+```
+
+`evidence-arbitrate` writes `final_validated_dataset.csv`,
+`supported_candidate_dataset.csv`, `unresolved_review_queue.csv`,
+`contradicted_records.jsonl`, and `compound_candidates.jsonl`. These are
+review/audit sidecars. Even a `VALIDATED` sidecar row can enter the formal CSV
+only after the pre-existing graph record independently reaches
+`READY_FOR_EXPORT`.
 
 The `ocsr` stage is a strict candidate-only handoff:
 
@@ -73,8 +200,11 @@ match. A changed crop or model asset invalidates the relevant checkpoint.
 
 ## Running OCSR
 
-Use persistent local workers for batches, then point the two adapters to their
-separate endpoints:
+The production policy is `molscribe_only_with_human_review`: only MolScribe is
+run for OCSR. Deterministic risk signals (including low confidence, invalid
+output, symbol/stereo risk, and visual escalation facts) are retained for the
+downstream RDKit and source-versus-backrender visual review. They cannot
+trigger a DECIMER Image Transformer retry or bypass formal release gates.
 
 ```powershell
 $env:PYTHONPATH = "$PWD/src"
@@ -82,21 +212,27 @@ $env:PYTHONPATH = "$PWD/src"
 python -m chem_workflow ocsr-candidates `
   --structure-segments D:\runs\structure_segments.json `
   --crop-qc D:\runs\crop_qc.json `
-  --molscribe-endpoint http://127.0.0.1:18101 `
-  --decimer-endpoint http://127.0.0.1:18102 `
+  --molscribe-worker-command-json '["C:\\Users\\Administrator\\Documents\\AI4S\\e\\oc\\python.exe","tools/local_molscribe_jsonl_worker.py"]' `
   --molscribe-checkpoint C:\models\MolScribe\swin_base_char_aux_1m.pth `
-  --decimer-checkpoint C:\Users\Administrator\.data\DECIMER-V2\DECIMER_model\saved_model.pb `
   --model-timeout 180 --max-workers 1
 ```
 
-`MolScribeAdapter` and `DecimerImageTransformerAdapter` can alternatively use
-independent JSON stdin/stdout commands. The bundled one-shot runners are
-`tools/local_molscribe_ocsr_runner.py` and
-`tools/local_decimer_ocsr_runner.py`; they pass crop bytes as base64 so a
-Windows virtual environment with a different console code page cannot corrupt
-a non-ASCII workspace path. One-shot DECIMER startup is slow because it loads
-TensorFlow SavedModels, so it is intended for bounded diagnostics rather than
-large batches.
+To carry only visual/arbitration escalation facts into a bounded MolScribe
+rerun, retain the same run directory and supply the prior public review
+artifact. This never schedules a second OCSR model:
+
+```powershell
+python -m chem_workflow ocsr-candidates `
+  --structure-segments D:\runs\structure_segments.json `
+  --crop-qc D:\runs\crop_qc.json `
+  --molscribe-worker-command-json '["C:\\Users\\Administrator\\Documents\\AI4S\\e\\oc\\python.exe","tools/local_molscribe_jsonl_worker.py"]' `
+  --molscribe-checkpoint C:\models\MolScribe\swin_base_char_aux_1m.pth `
+  --escalation-from D:\runs\visual_structure_review.json
+```
+
+Production OCSR requires the persistent MolScribe JSONL worker. Historical
+DECIMER Transformer diagnostics are not part of the production OCSR workflow
+and cannot produce a candidate artifact or release decision.
 
 ## Candidate arbitration and multimodal review
 
@@ -104,6 +240,32 @@ large batches.
 mapping JSON artifacts. It uses a pinned RDKit runtime to parse raw candidates,
 compare canonical isomeric and no-stereo graphs, compare component counts,
 charges, bonds, aromaticity and isotopes, and archive RDKit 2D backrenders.
+
+When a Crop-QC-passed structure has no closed RDKit-valid OCSR candidate (for
+example an OCSR wildcard/open fragment), it is automatically marked
+`AI_AUDIT_REQUESTED`. The arbitration artifact writes a hash-bound,
+non-releasing `ai_vision_proposal_requests.json`; it contains only the source
+images, semantic label/role context, and the versioned visible-abbreviation
+registry—not the failed OCSR SMILES. Export it for the CV review queue and
+import the completed response only through the receipt protocol:
+
+```powershell
+python -m chem_workflow ai-vision-proposal-export `
+  --review-queue D:\runs\structure_arbitration\review_queue.json `
+  --package-root D:\CV\review_queue\paper-ai-proposals
+
+python -m chem_workflow ai-vision-proposal-import `
+  --package-dir D:\CV\review_queue\paper-ai-proposals\apr_<request> `
+  --response D:\CV\review_queue\paper-ai-proposals\apr_<request>\ai_vision_proposal_response.json `
+  --receipt D:\runs\file_review_exchange\receipts\apr_<request>.json `
+  --registry D:\runs\file_review_exchange\ai_vision_proposal_import_registry.json
+```
+
+The later `structure-arbitrate --ai-review-receipt <receipt>` run rejects any
+receipt whose request/crop hash does not match. A valid proposal then has the
+same candidate position as a valid OCSR result: it enters the ordinary pinned
+RDKit and independent blinded visual-review path. Its AI origin remains only
+as provenance; stereo evidence remains mandatory before Graph or CSV.
 
 ```powershell
 python -m chem_workflow structure-arbitrate `
@@ -246,9 +408,43 @@ both `VISUAL_STEREO_PASS` and `RDKIT_STEREO_PASS`. Symbols unresolved by the
 definition layer, unavailable source imagery, a visual difference, or
 unconfirmed stereo always route to review.
 
+## Stereochemistry evidence gate
+
+`stereo-evidence` is the formal gate between `visual-structure-review` and
+`reaction-graph`. It writes one immutable record for every connectivity-released
+structure: `STEREO_NOT_APPLICABLE` is a positive conclusion for structures with
+no stereo risk, while stereo-risk structures are resolved only from the minimum
+label-/alias-bound main or SI `document_layout.json` evidence window. It audits
+the frozen selected SMILES with a pinned RDKit CIP/E/Z worker, but never edits
+an OCSR candidate or an upstream release flag.
+
+```powershell
+python -m chem_workflow stereo-evidence `
+  --document-layout D:\runs\document_layout.json `
+  --chemical-semantics D:\runs\chemical_semantics.json `
+  --multimodal-mapping D:\runs\multimodal_mapping.json `
+  --resolved-structures D:\runs\resolved_structures.json `
+  --validated-structures D:\runs\validated_structures.json `
+  --visual-structure-review D:\runs\visual_structure_review.json `
+  --reaction-topology D:\runs\reaction_topology.json `
+  --scope-semantics D:\runs\scope_semantics.json `
+  --si-layout D:\runs\si_document_layout.json `
+  --rdkit-python D:\ai4s\rdkit-demo-env\python.exe
+```
+
+Only a uniquely label-bound explicit R/S, E/Z, or compatible visual/X-ray
+evidence that agrees with RDKit's structural descriptor can set
+`release_stereo=true`. `ee` and optical rotation without a documented reference
+are non-releasing; axial `Ra/Sa` evidence remains blocked when the configured
+SMILES representation cannot preserve it. The optional review package is
+evidence-only and gives no reviewer authority to author SMILES or release a
+structure. `release_to_graph` can retain a connectivity-only node only under
+the declared policy; `release_to_csv` always remains false until the isomeric
+SMILES is independently confirmed.
+
 ## Reaction Graph
 
-`reaction-graph` consumes public validation, visual-review, topology, mapping,
+`reaction-graph` consumes public validation, visual-review, **stereo-evidence**, topology, mapping,
 semantic, and optional symbol-definition artifacts. It is deliberately the
 last structure-consuming stage before the future CSV exporter; it never calls
 OCSR/OCR/RDKit/AI and never changes a SMILES string.
@@ -262,16 +458,48 @@ python -m chem_workflow reaction-graph `
   --reaction-topology D:\runs\reaction_topology.json `
   --multimodal-mapping D:\runs\multimodal_mapping.json `
   --chemical-semantics D:\runs\chemical_semantics.json `
+  --stereo-evidence D:\runs\stereo_evidence.json `
   --symbol-definitions D:\runs\symbol_definitions.json
 ```
 
 It creates a bipartite `reaction_graph.json` (compound nodes, reaction-event
 nodes, role relations, identity relations, and multi-step routes),
 `graph_build_report.json`, and `graph_review_queue.json`. The graph builder
-uses three-way participant binding—topology object, multimodal mapping, and
-validated reaction structure ID. A failed visual/symbol/stereo/identity gate
-becomes a `PLACEHOLDER_UNRESOLVED` or `STEREO_UNRESOLVED` node and cannot be
-exported. It never promotes a review object merely because it has a label.
+uses either three-way participant binding—topology object, multimodal mapping,
+and validated reaction structure ID—or, for a standalone semantic scene,
+text-confirmed participant roles plus unique visual-label and
+validated-structure bindings. In the latter route the arrow is never a role
+gate. A failed visual/symbol/stereo/identity gate becomes a
+`PLACEHOLDER_UNRESOLVED` or `STEREO_UNRESOLVED` node and cannot be exported.
+It never promotes a review object merely because it has a label.
+
+## Non-formal field-level condition delivery
+
+`CODEX_DIRECT_DELIVERY` records may carry a versioned `condition_details`
+bundle. Shared Scheme captions/general procedures, Figure or table defaults,
+footnotes, and record-specific SI procedures are merged field by field. The
+CSV exposes independent columns for reactant amounts/equivalents, reagents,
+catalyst/loading, ligand/loading, base, additives, solvent/ratio/volume,
+concentration, temperature, time, atmosphere, pressure, vessel,
+irradiation/electrochemical settings, and workup.
+
+Each field retains its own evidence status and source references in the JSONL.
+`NOT_FOUND` leaves the CSV value blank without removing the reaction row.
+Conflicting main-text and SI values are recorded as `SOURCE_CONFLICT`
+observations and summarized in `condition_conflicts`; the exporter never
+chooses one silently. This path always remains
+`delivery_mode=CODEX_DIRECT_DELIVERY` and `formal_release=false`; it does not
+weaken Reaction Graph or AHO release requirements.
+
+Condition collection has a deterministic two-stage path. A compact reviewed
+manifest is bound to the source PDF and unchanged reaction-record hashes with
+`condition-observations-import`; `condition-structure` then applies explicit
+paper/Figure/footnote/record selectors, writes complete field-status matrices,
+preserves override history and source conflicts, and routes optimization rows
+separately. Pass its canonical artifact to
+`codex-direct-delivery --condition-structuring`. A stale reaction-record hash
+is rejected, and the integration cannot change structures, stereochemistry,
+or release state.
 
 Only exact InChIKey/isomeric identity is automatically merged. Equal
 connectivity with divergent stereochemistry creates
@@ -301,18 +529,23 @@ formal dataset.
 python -m chem_workflow aho-export `
   --reaction-graph D:\runs\reaction_graph.json `
   --graph-build-report D:\runs\graph_build_report.json `
-  --graph-review-queue D:\runs\graph_review_queue.json `
-  --reference-csv D:\reference\aho_dataset.csv
+  --graph-review-queue D:\runs\graph_review_queue.json
 ```
 
 The output directory contains four immutable deliverables:
 
-- `aho_dataset.csv` — exactly 21 physical columns: an unnamed zero-based
-  index plus the 20 AHO fields. It is UTF-8 with CRLF lines and is written with
-  Python's standard CSV writer.
+- `aho_dataset.csv` — exactly these 20 physical columns, in this frozen order:
+  `Reactant SMILES`, `Product SMILES`, `Solvent SMILES`, `Additive SMILES`,
+  `Metal`, `Ligand SMILES`, `Catalyst SMILES(RDKit)`, `Pressure/atm`,
+  `Temperature/C`, `S/C`, `ddG`, `ee`, `Scaffold type`,
+  `Multi-scaffold type`, `Dihedral Tag`, `Match Pattern`,
+  `Match Pattern Back`, `Match Index`, `Olefin Type`, `DOI`. There is no
+  implicit index column. The contract is stored in `config/output_schema.yaml`;
+  `--reference-csv` is optional and, when supplied, can only validate that its
+  header exactly matches the frozen contract.
 - `aho_dataset_provenance.csv` — one evidence record for every output field,
   including explicit missing-field reasons.
-- `aho_csv_export_report.json` — header, width, index, numerical/controlled
+- `aho_csv_export_report.json` — contract header, width, numerical/controlled
   value, DOI, provenance, UTF-8, CRLF and CSV re-read validation results.
 - `aho_blocked_records.json` — every record withheld from the formal CSV with
   an explicit reason.
@@ -452,6 +685,33 @@ python -m chem_workflow schema-audit `
 
 Every incompatible record receives `RERUN_DECLARED_PRODUCER`; the audit never
 rewrites, moves, or deletes historical evidence.
+
+### Source-only evidence recovery
+
+When missing labels or typed semantic evidence prevent a legal Generator or
+Universal Reviewer request, create source-only requests instead of copying a
+historical decision:
+
+```powershell
+chem-workflow source-evidence-recovery-plan `
+  --structure-state-machine <structure_state_machine.json> `
+  --main-article <paper.pdf> `
+  --supporting-information <si.pdf>
+
+chem-workflow source-evidence-recovery-receipt-bundle `
+  --requests <request-directory> `
+  --receipt-dir <receipt-directory> `
+  --output <source_evidence_recovery.json>
+
+chem-workflow structure-state-machine <normal required arguments> `
+  --source-evidence-recovery <source_evidence_recovery.json>
+```
+
+Recovery requests contain no candidate SMILES, OCSR output, RDKit render,
+prior review, repair history, or release state. Receipts return only
+source-bound facts with `FOUND`, `SOURCE_CONFLICT`, `NOT_FOUND`, or
+`SOURCE_UNREADABLE`. Imported facts re-enter deterministic validation and a
+fresh independent Universal Review; they never release a structure.
 
 ## Global cache contract
 

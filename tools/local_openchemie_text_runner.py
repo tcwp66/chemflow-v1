@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,7 +28,7 @@ def _sentences(text: str) -> list[str]:
     return [sentence.strip() for sentence in re.split(r"(?<=[.!?])\s+", text) if sentence.strip()]
 
 
-def _chemner_candidates(text: str, model_path: Path, tokenizer_dir: Path, device: str) -> list[dict[str, object]]:
+def _load_chemner(model_path: Path, tokenizer_dir: Path, device: str) -> Any:
     """Run ChemNER from its Lightning checkpoint without re-downloading BioBERT.
 
     ``best.ckpt`` already contains all 391 encoder/classifier parameters.  The
@@ -65,6 +66,12 @@ def _chemner_candidates(text: str, model_path: Path, tokenizer_dir: Path, device
     model.dataset = NERDataset(model.args, data_file=None)
     model.class_to_index = class_to_index
     model.index_to_class = {index: label for label, index in class_to_index.items()}
+    return model
+
+
+def _chemner_candidates(model: Any, text: str) -> list[dict[str, object]]:
+    from chemiener import ChemNER
+
     result = ChemNER.predict_strings(model, [text], batch_size=1)[0]
     candidates: list[dict[str, object]] = []
     for entity_type, span in result:
@@ -115,20 +122,87 @@ def _restore_legacy_role_pooler(extractor: Any, model_dir: Path) -> bool:
     return True
 
 
-def _chemrxn_candidates(text: str, model_dir: Path, device: str) -> tuple[list[dict[str, object]], bool]:
+def _load_chemrxn(model_dir: Path, device: str) -> tuple[Any, bool]:
     from chemrxnextractor import RxnExtractor
-
-    sentences = _sentences(text)
-    if not sentences:
-        return [], False
     extractor = RxnExtractor(str(model_dir), use_cuda=device.startswith("cuda"))
     pooler_restored = _restore_legacy_role_pooler(extractor, model_dir)
+    return extractor, pooler_restored
+
+
+def _chemrxn_candidates(extractor: Any, text: str) -> list[dict[str, object]]:
+    sentences = _sentences(text)
+    if not sentences:
+        return []
     raw = extractor.get_reactions(sentences)
     return [
         {"source": "ChemRxnExtractor", "sentence": sentence, "sentence_index": index, "raw_relation": relation}
         for index, (sentence, relation) in enumerate(zip(sentences, raw))
         if relation
-    ], pooler_restored
+    ]
+
+
+class OpenChemIETextEngine:
+    """Load OpenChemIE once and serve bounded block-local candidate requests."""
+
+    def __init__(self, *, chemrxn_model_dir: Path, chemner_model: Path | None, chemner_tokenizer_dir: Path | None, device: str) -> None:
+        if not chemrxn_model_dir.is_dir():
+            raise FileNotFoundError(f"ChemRxnExtractor model directory is unavailable: {chemrxn_model_dir}")
+        self.device = device
+        self.chemrxn_model_dir = chemrxn_model_dir
+        self.chemner_model = chemner_model
+        self.chemner_tokenizer_dir = chemner_tokenizer_dir
+        self.runtime: dict[str, object] = {"device": device, "chemrxn_model_dir": str(chemrxn_model_dir), "chemner_enabled": chemner_model is not None}
+        if chemner_model is not None:
+            if not chemner_model.is_file():
+                raise FileNotFoundError(f"ChemNER checkpoint is unavailable: {chemner_model}")
+            if chemner_tokenizer_dir is None:
+                raise ValueError("ChemNER tokenizer directory is required when ChemNER is enabled.")
+            missing = [str(chemner_tokenizer_dir / filename) for filename in ("config.json", "vocab.txt") if not (chemner_tokenizer_dir / filename).is_file()]
+            if missing:
+                raise FileNotFoundError(f"ChemNER tokenizer assets are unavailable: {missing}")
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            os.environ["TRANSFORMERS_OFFLINE"] = "1"
+            started = time.perf_counter()
+            self.chemner = _load_chemner(chemner_model, chemner_tokenizer_dir, device)
+            self.runtime["chemner_model_load_seconds"] = round(time.perf_counter() - started, 6)
+        else:
+            self.chemner = None
+        started = time.perf_counter()
+        self.chemrxn, pooler_restored = _load_chemrxn(chemrxn_model_dir, device)
+        self.runtime["chemrxn_model_load_seconds"] = round(time.perf_counter() - started, 6)
+        self.runtime["legacy_role_pooler_restored"] = pooler_restored
+
+    @classmethod
+    def from_values(cls, *, chemrxn_model_dir: str, chemner_model: str | None, chemner_tokenizer_dir: str | None, device: str) -> "OpenChemIETextEngine":
+        return cls(
+            chemrxn_model_dir=Path(chemrxn_model_dir),
+            chemner_model=Path(chemner_model) if chemner_model else None,
+            chemner_tokenizer_dir=Path(chemner_tokenizer_dir) if chemner_tokenizer_dir else None,
+            device=device,
+        )
+
+    def extract(self, request: dict[str, object]) -> dict[str, object]:
+        started = time.perf_counter()
+        block_id = request.get("block_id")
+        text = request.get("text")
+        if not isinstance(block_id, str) or not isinstance(text, str) or not text.strip():
+            raise ValueError("request requires non-empty string block_id and text.")
+        input_ready = time.perf_counter()
+        entities = _chemner_candidates(self.chemner, text) if self.chemner is not None else []
+        relations = _chemrxn_candidates(self.chemrxn, text)
+        inference_done = time.perf_counter()
+        return {
+            "status": "CANDIDATES_AVAILABLE",
+            "entities": entities,
+            "relations": relations,
+            "runtime": {
+                "block_id": block_id,
+                **self.runtime,
+                "input_prepare_seconds": round(input_ready - started, 6),
+                "inference_seconds": round(inference_done - input_ready, 6),
+                "postprocess_seconds": round(time.perf_counter() - inference_done, 6),
+            },
+        }
 
 
 def main() -> int:
@@ -140,48 +214,14 @@ def main() -> int:
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
     try:
-        request = json.load(sys.stdin)
-        block_id = request["block_id"]
-        text = request["text"]
-        if not isinstance(block_id, str) or not isinstance(text, str) or not text.strip():
-            raise ValueError("stdin JSON requires non-empty string fields block_id and text.")
-        if not args.chemrxn_model_dir.is_dir():
-            raise FileNotFoundError(f"ChemRxnExtractor model directory is unavailable: {args.chemrxn_model_dir}")
-        if args.chemner_model is not None:
-            if not args.chemner_model.is_file():
-                json.dump({"status": "CHEMNER_CHECKPOINT_MISSING", "entities": [], "relations": [], "runtime": {"checkpoint_path": str(args.chemner_model)}}, sys.stdout, ensure_ascii=False)
-                return 0
-            if args.chemner_tokenizer_dir is None:
-                json.dump({"status": "CHEMNER_TOKENIZER_UNCONFIGURED", "entities": [], "relations": [], "runtime": {}}, sys.stdout, ensure_ascii=False)
-                return 0
-            required_assets = [args.chemner_tokenizer_dir / filename for filename in ("config.json", "vocab.txt")]
-            missing_assets = [str(path) for path in required_assets if not path.is_file()]
-            if missing_assets:
-                json.dump({"status": "CHEMNER_TOKENIZER_ASSETS_MISSING", "entities": [], "relations": [], "runtime": {"tokenizer_dir": str(args.chemner_tokenizer_dir), "missing_assets": missing_assets}}, sys.stdout, ensure_ascii=False)
-                return 0
-            # ChemNER must never silently download a backbone during a pipeline run.
-            os.environ["HF_HUB_OFFLINE"] = "1"
-            os.environ["TRANSFORMERS_OFFLINE"] = "1"
-            entities = _chemner_candidates(text, args.chemner_model, args.chemner_tokenizer_dir, args.device)
-        else:
-            entities = []
-        relations, pooler_restored = _chemrxn_candidates(text, args.chemrxn_model_dir, args.device)
-        json.dump(
-            {
-                "status": "CANDIDATES_AVAILABLE",
-                "entities": entities,
-                "relations": relations,
-                "runtime": {
-                    "block_id": block_id,
-                    "chemner_enabled": args.chemner_model is not None,
-                    "chemrxn_model_dir": str(args.chemrxn_model_dir),
-                    "legacy_role_pooler_restored": pooler_restored,
-                    "device": args.device,
-                },
-            },
-            sys.stdout,
-            ensure_ascii=False,
+        request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        engine = OpenChemIETextEngine(
+            chemrxn_model_dir=args.chemrxn_model_dir,
+            chemner_model=args.chemner_model,
+            chemner_tokenizer_dir=args.chemner_tokenizer_dir,
+            device=args.device,
         )
+        sys.stdout.buffer.write(json.dumps(engine.extract(request), ensure_ascii=False).encode("utf-8"))
         return 0
     except Exception as exc:
         json.dump(

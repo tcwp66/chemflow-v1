@@ -10,11 +10,11 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from chem_workflow.io import atomic_write_json, sha256_file
+from chem_workflow.io import atomic_write_json, sha256_file, sha256_value
 from chem_workflow.schemas.entity_registry import DOI_ENTITY_BINDING_SCHEMA, ENTITY_REGISTRY_ENTRY_SCHEMA
 
 
-REGISTRY_VERSION = "doi-entity-registry-1.0.0"
+REGISTRY_VERSION = "doi-entity-registry-1.1.0"
 DOI_RE = re.compile(r"^10\.\d{4,9}/[!-~]+$", re.IGNORECASE)
 
 
@@ -40,6 +40,15 @@ def _normalise_doi(value: str) -> str:
     if not DOI_RE.fullmatch(doi):
         raise ValueError("DOI_FORMAT_INVALID")
     return doi
+
+
+def _structure_signature(entity: dict[str, Any]) -> str | None:
+    """Return the binding signature for an externally referenced structure only."""
+    smiles = entity.get("canonical_smiles")
+    inchikey = entity.get("inchikey")
+    if entity.get("structure_status") != "EXTERNAL_STRUCTURE_REFERENCE" or not isinstance(smiles, str) or not smiles or not isinstance(inchikey, str) or not inchikey:
+        return None
+    return sha256_value({"entity_id": entity.get("entity_id"), "canonical_smiles": smiles, "inchikey": inchikey})
 
 
 @dataclass(frozen=True)
@@ -104,6 +113,11 @@ class EntityRegistry:
                 errors.append(f"BINDING_ENTITY_UNKNOWN:{binding_id}")
             if binding.get("binding_status") == "DOI_ENTITY_VERIFIED" and (not binding.get("structure_signature_sha256") or not binding.get("reviewed_by")):
                 errors.append(f"VERIFIED_BINDING_REVIEW_OR_SIGNATURE_MISSING:{binding_id}")
+            if binding.get("binding_status") == "DOI_ENTITY_VERIFIED" and entity_id in identifiers:
+                entity = next((item for item in self.entities if item.get("entity_id") == entity_id), None)
+                expected_signature = _structure_signature(entity) if isinstance(entity, dict) else None
+                if expected_signature is None or binding.get("structure_signature_sha256") != expected_signature:
+                    errors.append(f"VERIFIED_BINDING_SIGNATURE_MISMATCH:{binding_id}")
         return RegistryValidationResult(not errors, sorted(set(errors)), sorted(set(warnings)), len(self.entities), len(self.bindings))
 
     def resolve(self, name: str, doi: str, *, entity_type: str | None = None) -> dict[str, Any]:
@@ -117,7 +131,19 @@ class EntityRegistry:
             return {"status": "DOI_ENTITY_BINDING_NOT_FOUND" if not bindings else "DOI_ENTITY_BINDING_AMBIGUOUS", "entity_id": entity["entity_id"], "canonical_smiles": None, "binding_id": None}
         if entity.get("structure_status") != "EXTERNAL_STRUCTURE_REFERENCE" or not isinstance(entity.get("canonical_smiles"), str):
             return {"status": "ENTITY_STRUCTURE_NOT_RELEASED", "entity_id": entity["entity_id"], "canonical_smiles": None, "binding_id": bindings[0]["binding_id"]}
-        return {"status": "DOI_ENTITY_VERIFIED", "entity_id": entity["entity_id"], "canonical_smiles": entity["canonical_smiles"], "binding_id": bindings[0]["binding_id"], "evidence_refs": [*entity["evidence_refs"], *bindings[0]["evidence_refs"]]}
+        return {
+            "status": "DOI_ENTITY_VERIFIED",
+            "entity_id": entity["entity_id"],
+            "entity_type": entity["entity_type"],
+            "canonical_smiles": entity["canonical_smiles"],
+            "inchikey": entity["inchikey"],
+            "binding_id": bindings[0]["binding_id"],
+            "binding_observed_name": bindings[0].get("observed_name"),
+            "structure_signature_sha256": _structure_signature(entity),
+            "entity_evidence_refs": list(entity["evidence_refs"]),
+            "binding_evidence_refs": list(bindings[0]["evidence_refs"]),
+            "evidence_refs": [*entity["evidence_refs"], *bindings[0]["evidence_refs"]],
+        }
 
     def write_validation_report(self, output_path: Path) -> dict[str, Any]:
         result = self.validate()

@@ -1,0 +1,7 @@
+interface:
+  display_name: "Universal Structure Reviewer"
+  short_description: "Blind audit with safe CIP repair targets"
+  default_prompt: "Use $chem-universal-structure-reviewer to audit one blinded v3 structure request and return a contract-valid decision or RDKit-bound CIP repair targets."
+
+policy:
+  allow_implicit_invocation: false

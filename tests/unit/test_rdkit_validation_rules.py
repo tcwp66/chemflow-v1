@@ -30,6 +30,21 @@ def test_input_gate_does_not_accept_unreviewed_ai_selection() -> None:
     assert messages[0]["code"] == "REVIEW_NOT_COMPLETED"
 
 
+def test_input_gate_admits_hash_bound_generator_candidate_for_revalidation() -> None:
+    status, messages = _validator()._input_gate(
+        {
+            "selection_source": "AI_STRUCTURE_GENERATOR",
+            "comparison_status": "SINGLE_VALID_CANDIDATE",
+            "selected_candidate_id": "structure-1:AI_STRUCTURE_GENERATOR:1:abc",
+            "human_review_status": "NOT_REVIEWED",
+            "release_to_final": False,
+        },
+        "CCO",
+    )
+    assert status == "ACCEPTED"
+    assert messages == []
+
+
 def test_reaction_type_rules_do_not_infer_unknown_types() -> None:
     status, message = _validator()._reaction_type_compatibility(
         "unclassified transformation",

@@ -18,7 +18,8 @@ def _config(tmp_path: Path, *, reviewer: bool = True) -> Path:
             "minimum_free_disk_gb": 0, "minimum_memory_gb": 0, "require_pdf_input": True, "reject_fixture_input_for_real_test": True,
             "runtimes": [{"id": "local", "python": sys.executable, "packages": ["json"]}],
             "models": [{"id": "test", "name": "test-model", "path": str(model), "required": True}],
-            "required_files": ["config/release_policy.yaml"], "reviewer": {"required": True, "configured": reviewer, "kind": "test-reviewer"}, "output_directory": str(tmp_path / "out"),
+            "required_files": ["config/release_policy.yaml"], "reviewer": {"required": True, "configured": reviewer, "kind": "test-reviewer"},
+            "stereo_evidence": {"enabled": True, "mode": "strict_stereo", "required_interfaces": ["main_document_layout", "si_document_layouts", "visual_review", "review_package"]}, "output_directory": str(tmp_path / "out"),
         }
     }
     path = tmp_path / "release_gate.yaml"
@@ -35,6 +36,80 @@ def test_preflight_hashes_model_and_passes_only_when_reviewer_is_configured(tmp_
     failed, _ = ReleasePreflight(_config(tmp_path, reviewer=False), input_path, tmp_path / "out").run()
     assert failed["preflight_pass"] is False
     assert "CODEX_MULTIMODAL_REVIEWER_CONFIGURED" in failed["blocking_issues"]
+
+
+def test_preflight_validates_the_configured_condition_entity_registry(tmp_path: Path):
+    input_path = tmp_path / "paper.pdf"
+    input_path.write_bytes(b"%PDF-test")
+    config_path = _config(tmp_path)
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["release_gate"]["entity_registry_config"] = "config/entity_registry.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    report, _ = ReleasePreflight(config_path, input_path, tmp_path / "out").run()
+
+    checks = {row["name"]: row for row in report["checks"]}
+    assert checks["ENTITY_REGISTRY_VALID"]["passed"] is True
+
+
+def test_preflight_distinguishes_segmentation_from_unavailable_transformer(tmp_path: Path):
+    input_path = tmp_path / "paper.pdf"
+    input_path.write_bytes(b"%PDF-test")
+    config_path = _config(tmp_path)
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    # A readable segmentation model cannot substitute for a transformer model.
+    config["release_gate"]["models"].append({"id": "decimer_segmentation", "name": "DECIMER segmentation", "path": str(tmp_path / "model.ckpt"), "required": True})
+    config["release_gate"]["decimer_transformer"] = {
+        "required": True,
+        "model_root": str(tmp_path / "missing-transformer-weights"),
+        "backend_command": [sys.executable, "tools/local_decimer_transformer_worker.py"],
+        "smoke_crop": None,
+        "smoke_proof": None,
+    }
+    config["release_gate"]["ocsr"] = {"mode": "strict_dual"}
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    report, _ = ReleasePreflight(config_path, input_path, tmp_path / "out").run()
+    checks = {row["name"]: row["passed"] for row in report["checks"]}
+    assert checks["MODEL_decimer_segmentation_READABLE"] is True
+    assert checks["DECIMER_TRANSFORMER_WEIGHTS_PRESENT"] is False
+    assert checks["DECIMER_TRANSFORMER_EXECUTOR_CONFIGURED"] is True
+    assert checks["DECIMER_TRANSFORMER_INFERENCE_SMOKE_PASSED"] is False
+    assert checks["DECIMER_TRANSFORMER_READY"] is False
+    assert report["preflight_pass"] is False
+
+
+def test_primary_escalation_preflight_warns_but_strict_dual_fails_without_transformer(tmp_path: Path):
+    input_path = tmp_path / "paper.pdf"
+    input_path.write_bytes(b"%PDF-test")
+    config_path = _config(tmp_path)
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["release_gate"]["ocsr"] = {"mode": "single_primary_with_escalation"}
+    config["release_gate"]["decimer_transformer"] = {"required": False, "model_root": str(tmp_path / "missing-transformer"), "backend_command": [sys.executable, "tools/local_decimer_transformer_worker.py"]}
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    primary_report, _ = ReleasePreflight(config_path, input_path, tmp_path / "out").run()
+    assert primary_report["preflight_pass"] is True
+    assert "DECIMER_TRANSFORMER_READY" in primary_report["warnings"]
+
+    config["release_gate"]["ocsr"] = {"mode": "strict_dual"}
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    strict_report, _ = ReleasePreflight(config_path, input_path, tmp_path / "out").run()
+    assert strict_report["preflight_pass"] is False
+    assert "DECIMER_TRANSFORMER_READY" in strict_report["blocking_issues"]
+
+
+def test_molscribe_only_preflight_does_not_require_or_probe_transformer(tmp_path: Path):
+    input_path = tmp_path / "paper.pdf"
+    input_path.write_bytes(b"%PDF-test")
+    config_path = _config(tmp_path)
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["release_gate"]["ocsr"] = {"mode": "molscribe_only_with_human_review", "primary_model": "molscribe", "secondary_model": "disabled_by_policy"}
+    config["release_gate"]["decimer_transformer"] = {"required": True, "model_root": str(tmp_path / "missing-transformer")}
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    report, _ = ReleasePreflight(config_path, input_path, tmp_path / "out").run()
+    checks = {row["name"]: row["passed"] for row in report["checks"]}
+    assert report["preflight_pass"] is True
+    assert checks["DECIMER_TRANSFORMER_DISABLED_BY_OCSR_POLICY"] is True
+    assert "DECIMER_TRANSFORMER_WEIGHTS_PRESENT" not in checks
 
 
 def test_hard_failure_guards_reject_empty_or_mock_pipeline():

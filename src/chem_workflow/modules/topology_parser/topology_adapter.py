@@ -5,13 +5,15 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+import time
 from typing import Any
 
 from chem_workflow.interfaces.base_module import ModuleExecution
 from chem_workflow.io import atomic_write_json, load_json, sha256_file, sha256_value
 from chem_workflow.modules.topology_parser.contract import TopologyParserModule
-from chem_workflow.modules.topology_parser.figure_input import SourceFigure, resolve_figures
+from chem_workflow.modules.topology_parser.figure_input import FigureInputError, SourceFigure, resolve_figures, resolve_semantic_page_target
 from chem_workflow.modules.topology_parser.geometry import (
+    arrow_lane_reactants_for_arrow,
     bind_label_observations,
     direction_from_candidate,
     evidence_id,
@@ -25,6 +27,7 @@ from chem_workflow.modules.topology_parser.openchemie_adapter import (
     JsonCommandOpenChemIEImageAdapter,
     OpenChemIEImageCandidateProvider,
     OpenChemIEMolDetectHttpAdapter,
+    PersistentJsonlOpenChemIEImageAdapter,
 )
 from chem_workflow.statuses.common import ModuleStatus
 
@@ -34,10 +37,22 @@ class TopologySettings:
     """Explicit standalone inputs; all model work is optional and candidate-only."""
 
     document_layout_path: Path | None = None
+    chemical_semantics_path: Path | None = None
     openchemie_command: tuple[str, ...] = ()
+    openchemie_worker_command: tuple[str, ...] = ()
+    openchemie_worker_model_paths: tuple[Path, ...] = ()
     openchemie_endpoint: str | None = None
+    openchemie_endpoint_manifest_path: Path | None = None
+    openchemie_endpoint_manifest_sha256: str | None = None
+    openchemie_endpoint_checkpoint_sha256: str | None = None
+    openchemie_runtime_manifest_path: Path | None = None
+    allow_one_shot_compatibility: bool = False
     openchemie_timeout_seconds: int = 180
+    openchemie_startup_timeout_seconds: int = 360
+    openchemie_inference_timeout_seconds: int = 180
     render_visualization: bool = True
+    prefer_rendered_page_crops: bool = False
+    semantic_page_target_fallback: bool = True
 
 
 class OpenChemIEReactionTopologyParser(TopologyParserModule):
@@ -48,12 +63,35 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
     arrow direction plus bounded side-of-arrow geometry before writing an edge.
     """
 
-    parser_version = "openchemie-topology-adapter-1.0.0"
+    parser_version = "openchemie-topology-adapter-1.3.0"
 
     def __init__(self, settings: TopologySettings | None = None, *, candidate_provider: OpenChemIEImageCandidateProvider | None = None) -> None:
         self.settings = settings or TopologySettings()
+        configured_backends = sum(
+            bool(value)
+            for value in (
+                self.settings.openchemie_worker_command,
+                self.settings.openchemie_command,
+                self.settings.openchemie_endpoint,
+            )
+        )
+        if candidate_provider is None and configured_backends > 1:
+            raise ValueError("Configure only one OpenChemIE image backend: persistent worker, one-shot command, or HTTP endpoint.")
+        if candidate_provider is None and configured_backends:
+            runtime_manifest = self.settings.openchemie_runtime_manifest_path
+            if runtime_manifest is None or not runtime_manifest.resolve().is_file():
+                raise ValueError("Configured OpenChemIE image backends require an immutable runtime manifest file.")
+        if candidate_provider is None and self.settings.openchemie_command and not self.settings.allow_one_shot_compatibility:
+            raise ValueError("The one-shot OpenChemIE image backend requires explicit compatibility opt-in.")
         if candidate_provider is not None:
             self.candidate_provider = candidate_provider
+        elif self.settings.openchemie_worker_command:
+            self.candidate_provider = PersistentJsonlOpenChemIEImageAdapter(
+                self.settings.openchemie_worker_command,
+                model_paths=self.settings.openchemie_worker_model_paths,
+                startup_timeout_seconds=self.settings.openchemie_startup_timeout_seconds,
+                inference_timeout_seconds=self.settings.openchemie_inference_timeout_seconds,
+            )
         elif self.settings.openchemie_command:
             self.candidate_provider = JsonCommandOpenChemIEImageAdapter(
                 self.settings.openchemie_command,
@@ -63,6 +101,9 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
             self.candidate_provider = OpenChemIEMolDetectHttpAdapter(
                 self.settings.openchemie_endpoint,
                 self.settings.openchemie_timeout_seconds,
+                service_manifest_path=self.settings.openchemie_endpoint_manifest_path,
+                expected_service_manifest_sha256=self.settings.openchemie_endpoint_manifest_sha256,
+                expected_checkpoint_sha256=self.settings.openchemie_endpoint_checkpoint_sha256,
             )
         else:
             self.candidate_provider = DisabledOpenChemIEImageAdapter()
@@ -87,6 +128,35 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
             return layout, candidate_path, sha256_file(Path(candidate_path))
         return layout, None, sha256_value(layout)
 
+    def _resolve_semantics(self, inputs: dict[str, dict[str, Any]]) -> tuple[dict[str, Any] | None, str | None, str | None]:
+        """Load the shared text contract before any visual candidate search.
+
+        Direct library callers without a semantic artifact retain diagnostic
+        topology compatibility, but the formal dependency graph and CLI supply
+        this input.  Without it, this module cannot create semantic page
+        targets and later Graph gates still reject unanchored topology rows.
+        """
+
+        if self.settings.chemical_semantics_path is not None:
+            path = self.settings.chemical_semantics_path.resolve()
+            if not path.is_file():
+                raise FileNotFoundError(f"Public chemical_semantics.json does not exist: {path}")
+            value = load_json(path)
+            if isinstance(value, dict) and value.get("schema_name") == "chem_workflow.chemical_semantics":
+                value = value.get("data")
+            if not isinstance(value, dict):
+                raise ValueError("chemical_semantics input must be a JSON object.")
+            return value, str(path), sha256_file(path)
+        dependency = inputs.get("semantic_parser")
+        if isinstance(dependency, dict) and isinstance(dependency.get("data"), dict):
+            value = dependency["data"]
+            candidate_path = value.get("semantic_output_path")
+            if isinstance(candidate_path, str) and Path(candidate_path).is_file():
+                path = Path(candidate_path)
+                return value, str(path), sha256_file(path)
+            return value, None, sha256_value(value)
+        return None, None, None
+
     @staticmethod
     def _validate_layout(layout: dict[str, Any]) -> None:
         if not isinstance(layout.get("document_id"), str) or not layout["document_id"].strip():
@@ -99,6 +169,40 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
                 raise ValueError(f"document_layout.json page {index} is missing page_number.")
             if not isinstance(page.get("figure_blocks", []), list):
                 raise ValueError(f"document_layout.json page {page['page_number']} has a malformed figure_blocks field.")
+
+    @staticmethod
+    def _semantic_page_targets(semantics: dict[str, Any] | None) -> list[dict[str, object]]:
+        """Group confirmed text events into bounded, public page search targets."""
+
+        if not isinstance(semantics, dict):
+            return []
+        evidence_page = {
+            str(row.get("evidence_id")): int(row["page_number"])
+            for row in semantics.get("evidence_records", [])
+            if isinstance(row, dict) and isinstance(row.get("evidence_id"), str) and isinstance(row.get("page_number"), int)
+        }
+        grouped: dict[tuple[int, str], dict[str, object]] = {}
+        for event in semantics.get("reaction_events", []):
+            if not isinstance(event, dict) or event.get("status") != "TEXT_CONFIRMED":
+                continue
+            event_id = event.get("event_id")
+            reactants = [value for value in event.get("reactant_labels", []) if isinstance(value, str) and value]
+            products = [value for value in event.get("product_labels", []) if isinstance(value, str) and value]
+            refs = [value for value in event.get("figure_refs", []) if isinstance(value, str) and value]
+            evidence_refs = [value for value in event.get("evidence_refs", []) if isinstance(value, str) and value]
+            pages = {evidence_page[value] for value in evidence_refs if value in evidence_page}
+            if not isinstance(event_id, str) or not reactants or not products or not refs or not pages:
+                continue
+            for page_number in pages:
+                for figure_ref in refs:
+                    target = grouped.setdefault(
+                        (page_number, figure_ref),
+                        {"page_number": page_number, "figure_ref": figure_ref, "event_ids": [], "participant_labels": [], "evidence_refs": []},
+                    )
+                    target["event_ids"] = list(dict.fromkeys([*target["event_ids"], event_id]))
+                    target["participant_labels"] = list(dict.fromkeys([*target["participant_labels"], *reactants, *products]))
+                    target["evidence_refs"] = list(dict.fromkeys([*target["evidence_refs"], *evidence_refs]))
+        return [grouped[key] for key in sorted(grouped)]
 
     @staticmethod
     def _figure_evidence_id(figure: SourceFigure) -> str:
@@ -229,6 +333,13 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
             arrow_bbox = tuple(float(value) for value in arrow["bbox"])
             reactants = role_objects_for_arrow(structures=structures, arrow_bbox=arrow_bbox, direction=direction, role="REACTANT", figure=figure)
             products = role_objects_for_arrow(structures=structures, arrow_bbox=arrow_bbox, direction=direction, role="PRODUCT", figure=figure)
+            reactants = sorted(set(reactants) | set(arrow_lane_reactants_for_arrow(
+                structures=structures,
+                arrow_bbox=arrow_bbox,
+                direction=direction,
+                figure=figure,
+                excluded_object_ids=set(reactants) | set(products),
+            )))
             if not reactants or not products:
                 unresolved.append({"kind": "arrow", "object_id": arrow_id, "figure_id": figure.figure_id, "status": "TOPOLOGY_PARTIAL", "reason": "ARROW_SIDE_OBJECT_UNRESOLVED", "evidence_refs": list(arrow["evidence_refs"]), "reactant_object_ids": reactants, "product_object_ids": products})
                 continue
@@ -329,6 +440,14 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
                 unresolved.append({"kind": "reaction_candidate", "object_id": str(candidate.get("candidate_id") or index), "figure_id": figure.figure_id, "status": "TOPOLOGY_PARTIAL", "reason": "RXNSCRIBE_ARROW_BBOX_UNAVAILABLE", "evidence_refs": [figure_evidence]})
                 continue
             arrow_id = f"{figure.figure_id}:rxnscribe-arrow:{index:03d}"
+            if physical_bbox is not None:
+                reactants = sorted(set(reactants) | set(arrow_lane_reactants_for_arrow(
+                    structures=structures,
+                    arrow_bbox=physical_bbox,
+                    direction=direction,
+                    figure=figure,
+                    excluded_object_ids=set(reactants) | set(products),
+                )))
             candidate_evidence = evidence_id("reaction", figure, candidate)
             arrows.append(
                 {
@@ -364,11 +483,75 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
         return arrows, reactions
 
     def execute(self, context, inputs: dict[str, dict[str, Any]]) -> ModuleExecution:
+        try:
+            self._validate_runtime_fingerprints(context)
+            return self._execute_with_provider(context, inputs)
+        finally:
+            close = getattr(self.candidate_provider, "close", None)
+            if callable(close):
+                close()
+
+    def _validate_runtime_fingerprints(self, context: object) -> None:
+        if not (
+            self.settings.openchemie_worker_command
+            or self.settings.openchemie_command
+            or self.settings.openchemie_endpoint
+        ):
+            return
+        manifest = self.settings.openchemie_runtime_manifest_path
+        if manifest is None or not manifest.resolve().is_file():
+            raise ValueError("Configured OpenChemIE image backend lost its immutable runtime manifest.")
+        expected_sha256 = sha256_file(manifest.resolve())
+        runtime_fingerprints = getattr(context, "runtime_fingerprints", None)
+        for key in ("openchemie", "rxnscribe"):
+            identity = runtime_fingerprints.get(key) if isinstance(runtime_fingerprints, dict) else None
+            if not isinstance(identity, dict) or identity.get("manifest_sha256") != expected_sha256:
+                raise ValueError(f"Configured OpenChemIE image backend requires a matching {key} runtime fingerprint.")
+
+    def _execute_with_provider(self, context, inputs: dict[str, dict[str, Any]]) -> ModuleExecution:
+        stage_started = time.perf_counter()
         layout, layout_path, layout_sha256 = self._resolve_layout(inputs)
         self._validate_layout(layout)
         document_id = str(layout["document_id"])
+        semantics, semantics_path, semantics_sha256 = self._resolve_semantics(inputs)
+        if isinstance(semantics, dict) and semantics.get("document_id") != document_id:
+            raise ValueError("chemical_semantics.json and document_layout.json have different document_id values.")
         output_path = context.artifact_dir / self.stage_id / "reaction_topology.json"
-        figures, issues = resolve_figures(layout, context.artifact_dir / self.stage_id)
+        figures, issues = resolve_figures(
+            layout,
+            context.artifact_dir / self.stage_id,
+            prefer_rendered_page_crops=self.settings.prefer_rendered_page_crops,
+        )
+        semantic_target_by_figure_id: dict[str, dict[str, object]] = {}
+        if self.settings.semantic_page_target_fallback:
+            for target in self._semantic_page_targets(semantics):
+                page_number = target.get("page_number")
+                figure_ref = target.get("figure_ref")
+                if not isinstance(page_number, int) or not isinstance(figure_ref, str):
+                    continue
+                target_id = "semantic-page-" + sha256_value(
+                    {"document_id": document_id, "page": page_number, "figure_ref": figure_ref, "event_ids": target.get("event_ids", [])}
+                )[:16]
+                try:
+                    figure = resolve_semantic_page_target(
+                        layout=layout,
+                        page_number=page_number,
+                        figure_id=target_id,
+                        figure_refs=(figure_ref,),
+                        output_dir=context.artifact_dir / self.stage_id,
+                    )
+                except FigureInputError as exc:
+                    issues.append(
+                        {
+                            "code": exc.code,
+                            "message": str(exc),
+                            "severity": "WARNING",
+                            "details": {**exc.details, "semantic_target": target},
+                        }
+                    )
+                    continue
+                figures.append(figure)
+                semantic_target_by_figure_id[target_id] = target
         provenance: list[dict[str, object]] = []
         figure_rows: list[dict[str, object]] = []
         structures: list[dict[str, object]] = []
@@ -380,22 +563,51 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
 
         for figure in figures:
             figure_evidence = self._figure_evidence_id(figure)
-            figure_rows.append(figure.to_schema(figure_evidence))
+            target = semantic_target_by_figure_id.get(figure.figure_id)
+            target_evidence = None
+            if target is not None:
+                target_evidence = "semantic-page-target-" + sha256_value(
+                    {"figure_id": figure.figure_id, "event_ids": target.get("event_ids", []), "evidence_refs": target.get("evidence_refs", [])}
+                )[:16]
+            figure_row = figure.to_schema(figure_evidence)
+            if target_evidence is not None:
+                figure_row["evidence_refs"] = [figure_evidence, target_evidence]
+            figure_rows.append(figure_row)
             provenance.append(
                 {
                     "evidence_id": figure_evidence,
                     "producer": self.stage_id,
-                    "source_type": "DOCUMENT_LAYOUT_FIGURE",
+                    "source_type": "DOCUMENT_LAYOUT_TABLE" if figure.source_block.get("block_type") == "TABLE" else "DOCUMENT_LAYOUT_FIGURE",
                     "source_ref": f"{layout_path or 'document_parser_artifact'}#{figure.figure_id}",
                     "source_hash": layout_sha256,
                     "page": figure.page_number,
                     "bbox": list(figure.page_bbox),
                     "field_paths": ["data.figures", "data.structure_objects", "data.arrow_objects", "data.figure_reactions"],
-                    "notes": f"Figure image resolved from {figure.image_origin}; topology stage reads no raw MinerU files or PDF.",
+                    "notes": f"Visual input resolved from public {figure.source_block.get('block_type', 'FIGURE')} block via {figure.image_origin}; topology stage reads no raw MinerU files or PDF.",
                 }
             )
+            if target is not None and target_evidence is not None:
+                provenance.append(
+                    {
+                        "evidence_id": target_evidence,
+                        "producer": self.stage_id,
+                        "source_type": "TEXT_SEMANTIC_PAGE_TARGET",
+                        "source_ref": semantics_path or "semantic_parser_artifact",
+                        "source_hash": semantics_sha256,
+                        "page": figure.page_number,
+                        "bbox": list(figure.page_bbox),
+                        "field_paths": ["data.figures", "data.structure_objects", "data.arrow_objects", "data.figure_reactions"],
+                        "notes": "A TEXT_CONFIRMED event supplied the participant-label target set for this whole-page fallback. The page crop remains unclassified until independent visual label binding succeeds.",
+                    }
+                )
             request = {
-                "request_id": f"topology-{document_id}-{figure.figure_id}",
+                "request_id": "topology-" + sha256_value(
+                    {
+                        "document_id": document_id,
+                        "figure_id": figure.figure_id,
+                        "image_sha256": figure.image_sha256,
+                    }
+                )[:24],
                 "figure_id": figure.figure_id,
                 "page_number": figure.page_number,
                 "image_path": str(figure.image_path),
@@ -406,6 +618,14 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
                 "requested_candidates": ["structure_regions", "arrows", "condition_regions", "label_observations"],
                 "caption_text": list(figure.caption_text),
             }
+            if target is not None:
+                request["semantic_target"] = {
+                    "event_ids": list(target.get("event_ids", [])),
+                    "participant_labels": list(target.get("participant_labels", [])),
+                    "evidence_refs": list(target.get("evidence_refs", [])),
+                    "role_source": "TEXT_CONFIRMED_REACTION_EVENT",
+                    "arrow_direction_required": False,
+                }
             model_result = self.candidate_provider.extract(request)
             backend_rows.append({"figure_id": figure.figure_id, **model_result.backend, "status": model_result.status})
             issues.extend(model_result.issues)
@@ -436,6 +656,11 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
             if model_result.status not in {"CANDIDATES_AVAILABLE", "CANDIDATES_PARTIAL"}:
                 unresolved.append({"kind": "figure", "object_id": figure.figure_id, "figure_id": figure.figure_id, "status": "REVIEW_REQUIRED", "reason": f"OPENCHEMIE_{model_result.status}", "evidence_refs": [figure_evidence]})
 
+        provider_config: dict[str, object] = {}
+        config = getattr(self.candidate_provider, "provenance_config", None)
+        if callable(config):
+            value = config()
+            provider_config = value if isinstance(value, dict) else {}
         for structure in structures:
             if structure["label_status"] != "LABEL_RESOLVED":
                 unresolved.append({"kind": "structure", "object_id": structure["structure_object_id"], "figure_id": structure["figure_id"], "status": structure["label_status"], "reason": "LOCAL_LABEL_NOT_UNIQUELY_BOUND", "evidence_refs": list(structure["evidence_refs"])})
@@ -465,7 +690,7 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
             "source_layout_sha256": layout_sha256,
             "topology_output_path": str(output_path),
             "parser_version": self.parser_version,
-            "candidate_backend": {"name": "OpenChemIE", "figure_results": backend_rows},
+            "candidate_backend": {"name": "OpenChemIE", "figure_results": backend_rows, "worker": provider_config},
             "figures": figure_rows,
             "structure_objects": structures,
             "arrow_objects": arrows,
@@ -493,5 +718,11 @@ class OpenChemIEReactionTopologyParser(TopologyParserModule):
                 "condition_region_count": len(conditions),
                 "topology_reaction_count": len(reactions),
                 "unresolved_object_count": len(unresolved),
+                "semantic_page_target_count": len(semantic_target_by_figure_id),
+                "stage_elapsed_seconds": round(time.perf_counter() - stage_started, 6),
+                "worker_start_count": int(provider_config.get("worker_start_count", 0)),
+                "worker_restart_count": int(provider_config.get("worker_restart_count", 0)),
+                "worker_request_count": int(provider_config.get("worker_request_count", 0)),
+                "worker_failure_count": int(provider_config.get("worker_failure_count", 0)),
             },
         )

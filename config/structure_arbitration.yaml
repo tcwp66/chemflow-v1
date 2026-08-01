@@ -1,9 +1,19 @@
-# Candidate comparison and review boundary.  AI decisions are supplemental and
-# non-releasing; only the fixed RDKit dual-agreement routes can auto-release.
+# Candidate comparison and review boundary. AI decisions are supplemental and
+# non-releasing. The only structural-proposal exception is an OCSR-failure
+# recovery candidate bound to the exact gated crop hash; it still needs RDKit,
+# independent blinded visual review, and stereo evidence.
 structure_arbitration:
   rdkit_timeout_seconds: 60
   primary_preprocess_order: [RGB, GRAY, DENOISE]
   render_review_images: true
   ai_review_used_for_release: false
-  allow_ai_proposed_smiles: false
+  allow_ai_proposed_smiles: true
+  ai_vision_candidate_recovery:
+    enabled: true
+    trigger: ocsr_failed_or_invalid_or_open_fragment
+    abbreviation_registry: config/ai_vision_proposal_abbreviations.json
+    require_source_crop_hash: true
+    require_closed_structure_confirmation: true
+    require_independent_visual_review: true
+    require_stereo_evidence: true
   require_human_approval_for_ai_selection: true

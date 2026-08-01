@@ -7,6 +7,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from chem_workflow.subprocess_utils import utf8_subprocess_env
+
 
 @dataclass(frozen=True)
 class RdkitComparisonResult:
@@ -37,7 +39,7 @@ class JsonCommandRdkitComparator:
     def compare(self, candidates: list[dict[str, Any]]) -> RdkitComparisonResult:
         request = {"candidates": [{"candidate_id": item.get("candidate_id"), "raw_smiles": item.get("raw_smiles")} for item in candidates]}
         try:
-            completed = subprocess.run(list(self.command), input=json.dumps(request, ensure_ascii=False).encode("utf-8"), capture_output=True, text=False, check=False, timeout=self.timeout_seconds)
+            completed = subprocess.run(list(self.command), input=json.dumps(request, ensure_ascii=False).encode("utf-8"), capture_output=True, text=False, check=False, timeout=self.timeout_seconds, env=utf8_subprocess_env())
         except subprocess.TimeoutExpired:
             return RdkitComparisonResult("TIMEOUT", None, [], None, "RDKIT_TIMEOUT", f"RDKit comparison exceeded {self.timeout_seconds} seconds.")
         if completed.returncode != 0:

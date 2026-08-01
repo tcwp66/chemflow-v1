@@ -1,0 +1,28 @@
+[
+  {
+    "type": "image",
+    "img_path": "images/synthetic-left.png",
+    "image_caption": ["Figure A. Synthetic compatibility fixture."],
+    "bbox": [40, 50, 260, 400],
+    "page_idx": 0
+  },
+  {
+    "type": "image",
+    "img_path": "images/synthetic-right.png",
+    "image_caption": ["Figure B. Synthetic compatibility fixture."],
+    "bbox": [335, 50, 555, 400],
+    "page_idx": 0
+  },
+  {
+    "type": "text",
+    "text": "Synthetic paragraph alpha.",
+    "bbox": [40, 500, 260, 560],
+    "page_idx": 0
+  },
+  {
+    "type": "text",
+    "text": "Synthetic paragraph beta.",
+    "bbox": [335, 500, 555, 560],
+    "page_idx": 0
+  }
+]

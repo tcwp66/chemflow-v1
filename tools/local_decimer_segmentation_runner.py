@@ -1,4 +1,4 @@
-"""One-Figure JSON runner for DECIMER-Image-Segmentation 1.5.
+"""One-shot or persistent JSONL runner for DECIMER-Image-Segmentation 1.5.
 
 The runner deliberately has no PDF, OCR, OCSR, OpenChemIE, or network code.
 It requires an explicit local Mask R-CNN weight file and returns raw/expanded
@@ -9,14 +9,19 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import io
 import json
 import os
 import sys
+import time
 import types
 from pathlib import Path
 from typing import Any
+
+
+_PROTOCOL_VERSION = "chemflow-persistent-jsonl-1.0"
 
 # DECIMER imports matplotlib through its legacy Mask R-CNN visualization
 # module even though this runner never renders with it.  On this Windows
@@ -86,43 +91,81 @@ def _load_explicit_model(weights: Path) -> Any:
     return model
 
 
-def _run(request: dict[str, Any], weights: Path) -> dict[str, Any]:
+def _sha256_value(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _run(
+    request: dict[str, Any],
+    weights: Path,
+    *,
+    model: Any | None = None,
+    weights_sha256: str | None = None,
+    model_load_seconds: float | None = None,
+) -> dict[str, Any]:
+    image_path_value = request.get("image_path")
+    if not isinstance(image_path_value, str) or not Path(image_path_value).is_file():
+        return {"status": "INPUT_MISSING", "image_sha256": request.get("image_sha256"), "instances": [], "runtime": {"reason": "FIGURE_IMAGE_MISSING"}}
+    image_path = Path(image_path_value)
+    expected_hash = request.get("image_sha256")
+    actual_hash = _file_digest(image_path)
+    if isinstance(expected_hash, str) and expected_hash and expected_hash != actual_hash:
+        return {"status": "INPUT_HASH_MISMATCH", "image_sha256": expected_hash, "instances": [], "runtime": {"image_sha256": actual_hash}}
+    if not weights.is_file():
+        return {
+            "status": "MODEL_ASSET_MISSING",
+            "image_sha256": actual_hash,
+            "instances": [],
+            "runtime": {"reason": "DECIMER_SEGMENTATION_WEIGHTS_MISSING", "weights": str(weights)},
+        }
+
     _install_visualization_stubs()
     import numpy as np
     from PIL import Image
     from decimer_segmentation.complete_structure import complete_structure_mask
     from decimer_segmentation.decimer_segmentation import determine_depiction_size_with_buffer
 
-    image_path_value = request.get("image_path")
-    if not isinstance(image_path_value, str) or not Path(image_path_value).is_file():
-        return {"status": "INPUT_MISSING", "instances": [], "runtime": {"reason": "FIGURE_IMAGE_MISSING"}}
-    image_path = Path(image_path_value)
-    expected_hash = request.get("image_sha256")
-    actual_hash = hashlib.sha256(image_path.read_bytes()).hexdigest()
-    if isinstance(expected_hash, str) and expected_hash and expected_hash != actual_hash:
-        return {"status": "INPUT_HASH_MISMATCH", "instances": [], "runtime": {"image_sha256": actual_hash}}
-    if not weights.is_file():
-        return {
-            "status": "MODEL_ASSET_MISSING",
-            "instances": [],
-            "runtime": {"reason": "DECIMER_SEGMENTATION_WEIGHTS_MISSING", "weights": str(weights)},
-        }
-
     image = np.asarray(Image.open(image_path).convert("RGB"))
-    model = _load_explicit_model(weights)
-    result = model.detect([image], verbose=0)[0]
+    if model is None:
+        model_started = time.perf_counter()
+        with contextlib.redirect_stdout(sys.stderr):
+            model = _load_explicit_model(weights)
+        model_load_seconds = time.perf_counter() - model_started
+    inference_started = time.perf_counter()
+    with contextlib.redirect_stdout(sys.stderr):
+        result = model.detect([image], verbose=0)[0]
     raw_masks = result["masks"].astype(bool)
     raw_rois = result["rois"]
     scores = result["scores"]
     if raw_masks.ndim != 3 or raw_masks.shape[2] == 0:
         return {
             "status": "NO_STRUCTURES",
+            "image_sha256": actual_hash,
             "instances": [],
-            "runtime": {"engine": "DECIMER-Image-Segmentation", "engine_version": "1.5.0", "image_sha256": actual_hash},
+            "runtime": {
+                "engine": "DECIMER-Image-Segmentation",
+                "engine_version": "1.5.0",
+                "weights": str(weights),
+                "weights_sha256": weights_sha256 or _file_digest(weights),
+                "image_sha256": actual_hash,
+                "model_load_count": 1,
+                "model_load_seconds": round(float(model_load_seconds or 0.0), 6),
+                "inference_seconds": round(time.perf_counter() - inference_started, 6),
+                "network_access": False,
+            },
         }
 
     bboxes_yx = [tuple(int(value) for value in row) for row in raw_rois]
-    expanded_masks = complete_structure_mask(image, raw_masks, determine_depiction_size_with_buffer(bboxes_yx), debug=False).astype(bool)
+    with contextlib.redirect_stdout(sys.stderr):
+        expanded_masks = complete_structure_mask(image, raw_masks, determine_depiction_size_with_buffer(bboxes_yx), debug=False).astype(bool)
     expanded_layers = [expanded_masks[:, :, index] for index in range(expanded_masks.shape[2])]
 
     rows: list[tuple[tuple[int, int, int, int], dict[str, Any]]] = []
@@ -151,35 +194,109 @@ def _run(request: dict[str, Any], weights: Path) -> dict[str, Any]:
     rows.sort(key=lambda item: item[0])
     return {
         "status": "CANDIDATES_AVAILABLE",
+        "image_sha256": actual_hash,
         "instances": [row for _, row in rows],
         "runtime": {
             "engine": "DECIMER-Image-Segmentation",
             "engine_version": "1.5.0",
             "weights": str(weights),
-            "weights_sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
+            "weights_sha256": weights_sha256 or _file_digest(weights),
             "image_sha256": actual_hash,
             "raw_instance_count": int(raw_masks.shape[2]),
             "expanded_instance_count": int(expanded_masks.shape[2]),
+            "model_load_count": 1,
+            "model_load_seconds": round(float(model_load_seconds or 0.0), 6),
+            "inference_seconds": round(time.perf_counter() - inference_started, 6),
             "network_access": False,
         },
     }
 
 
+def _emit(payload: dict[str, Any], *, line: bool) -> None:
+    suffix = b"\n" if line else b""
+    sys.stdout.buffer.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + suffix)
+    sys.stdout.buffer.flush()
+
+
+def _serve(weights: Path) -> int:
+    if not weights.is_file():
+        _emit({"status": "STARTUP_FAILED", "error_code": "DECIMER_SEGMENTATION_WEIGHTS_MISSING"}, line=True)
+        return 1
+    weights_sha256 = _file_digest(weights)
+    model_fingerprint = _sha256_value(sorted([weights_sha256]))
+    started = time.perf_counter()
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            model = _load_explicit_model(weights)
+    except Exception as exc:
+        _emit({"status": "STARTUP_FAILED", "error_code": "MODEL_LOAD_FAILED", "error_message": f"{type(exc).__name__}: {exc}"[:500]}, line=True)
+        return 1
+    model_load_seconds = time.perf_counter() - started
+    _emit(
+        {
+            "status": "READY",
+            "protocol_version": _PROTOCOL_VERSION,
+            "model_fingerprint": model_fingerprint,
+            "runtime": {
+                "engine": "DECIMER-Image-Segmentation",
+                "engine_version": "1.5.0",
+                "weights_sha256": weights_sha256,
+                "model_load_count": 1,
+                "model_load_seconds": round(model_load_seconds, 6),
+                "network_access": False,
+            },
+        },
+        line=True,
+    )
+    for line in sys.stdin:
+        request_id: object = None
+        request_image_sha256: object = None
+        try:
+            payload = json.loads(line)
+            if not isinstance(payload, dict):
+                raise ValueError("request must be a JSON object")
+            request_id = payload.get("request_id")
+            request_image_sha256 = payload.get("image_sha256")
+            result = _run(
+                payload,
+                weights,
+                model=model,
+                weights_sha256=weights_sha256,
+                model_load_seconds=model_load_seconds,
+            )
+        except Exception as exc:
+            result = {"status": "MODEL_INFERENCE_FAILED", "instances": [], "runtime": {"error": f"{type(exc).__name__}: {exc}"[:500]}}
+        result["request_id"] = request_id
+        result["image_sha256"] = request_image_sha256
+        _emit(result, line=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--weights", type=Path, required=True)
+    parser.add_argument("--serve", action="store_true", help="Load once and serve UTF-8 JSONL requests until stdin closes")
     args = parser.parse_args()
+    weights = args.weights.resolve()
+    if args.serve:
+        return _serve(weights)
+    request_id: object = None
+    request_image_sha256: object = None
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("request must be a JSON object")
-        result = _run(payload, args.weights.resolve())
+        request_id = payload.get("request_id")
+        request_image_sha256 = payload.get("image_sha256")
+        result = _run(payload, weights)
     except Exception as exc:  # model failures must be explicit JSON, never a fake empty result
         result = {"status": "MODEL_INFERENCE_FAILED", "instances": [], "runtime": {"error": f"{type(exc).__name__}: {exc}"[:500]}}
+    result["request_id"] = request_id
+    result["image_sha256"] = request_image_sha256
     # The Conda Python process may default to a legacy Windows code page.
     # This boundary is explicitly UTF-8 because Figure paths can contain
     # Chinese characters and the parent adapter validates JSON as UTF-8.
-    sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    _emit(result, line=False)
     return 0
 
 

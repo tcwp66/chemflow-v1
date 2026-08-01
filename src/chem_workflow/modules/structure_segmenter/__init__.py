@@ -4,6 +4,7 @@ from chem_workflow.modules.structure_segmenter.decimer_adapter import (
     DecimerSegmentationCandidateResult,
     DisabledDecimerSegmentationAdapter,
     JsonCommandDecimerSegmentationAdapter,
+    PersistentJsonlDecimerSegmentationAdapter,
 )
 from chem_workflow.modules.structure_segmenter.segmentation_adapter import DecimerStructureSegmenter, SegmentationSettings
 
@@ -13,8 +14,7 @@ __all__ = [
     "DecimerSegmentationCandidateResult",
     "DisabledDecimerSegmentationAdapter",
     "JsonCommandDecimerSegmentationAdapter",
+    "PersistentJsonlDecimerSegmentationAdapter",
     "DecimerStructureSegmenter",
     "SegmentationSettings",
 ]
-
-__all__ = ["StructureSegmenterModule"]

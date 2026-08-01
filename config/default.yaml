@@ -12,14 +12,19 @@ pipeline:
   stages:
     - document_parser
     - semantic_parser
+    - paper_evidence_index
     - topology_parser
     - multimodal_mapper
     - structure_segmenter
     - crop_qc
     - ocsr
+    - candidate_evidence
+    - evidence_arbitration
     - structure_resolver
     - validator
     - visual_structure_reviewer
+    - stereo_evidence
+    - structure_state_machine
     - reaction_graph
     - exporter
 
@@ -36,7 +41,8 @@ aho_export:
   export_optimization: false
   export_control_experiment: false
   allow_reagent_as_additive: false
-  require_reference_header_contract: true
+  formal_output_contract: config/output_schema.yaml
+  external_reference_csv_validation: optional_exact_header_validation_only
   csv_encoding: utf-8
   csv_line_ending: CRLF
 
@@ -55,10 +61,85 @@ rdkit_validation:
     oxidation: require_graph_change
     reduction: require_graph_change
 
+ocsr:
+  # Production OCSR uses MolScribe only. Risk signals require the downstream
+  # RDKit and source-versus-backrender visual review instead of a DECIMER retry.
+  mode: molscribe_only_with_human_review
+  primary_model: molscribe
+  secondary_model: disabled_by_policy
+  molscribe_confidence_threshold: 0.65
+  input_policy:
+    min_long_edge_px: 1200
+    target_long_edge_px: 1400
+    min_short_edge_px: 400
+    min_margin_px: 90
+    min_bond_length_px: 18
+    min_stroke_width_px: 1.2
+    min_render_dpi: 600
+    max_render_dpi: 1800
+    dpi_step: 50
+    max_total_pixels: 12000000
+    max_attempts: 4
+    # Figure-coordinate registration tolerance; the planner scales it to the
+    # selected local PDF render and records both values in provenance.
+    mask_dilation_px: 1
+
+structure_arbitration:
+  # Authorized recovery route for a multi-component/substrate drawing when
+  # OCSR returns no candidate or an invalid open fragment.  Codex Vision may
+  # emit one raw candidate only when it binds it to the exact gated crop hash.
+  # RDKit, independent blinded visual review, and strict stereo evidence stay
+  # mandatory; this flag never grants release authority.
+  ai_vision_candidate_recovery:
+    enabled: true
+    trigger: ocsr_failed_or_invalid_or_open_fragment
+    abbreviation_registry: config/ai_vision_proposal_abbreviations.json
+    require_source_crop_hash: true
+    require_closed_structure_confirmation: true
+    require_independent_visual_review: true
+    require_stereo_evidence: true
+
 visual_structure_review:
-  prompt_version: visual-review-v1-blinded
+  prompt_version: visual-review-v6-semantic-structural-audit
   file_review_protocol: chem_workflow.file_visual_review
-  file_review_protocol_version: "1.0.0"
+  file_review_protocol_version: "1.3.0"
   rdkit_render_timeout_seconds: 60
   reviewer_timeout_seconds: 180
   require_blinded_independent_reviewer: true
+
+stereo_evidence:
+  enabled: true
+  mode: strict_stereo
+  require_complete_stereo_for_graph: true
+  rdkit_audit_timeout_seconds: 60
+  prompt_version: stereo-evidence-review-v1
+
+release_policy:
+  stereochemistry_mode: strict_stereo
+  release_to_csv_requires_stereo: true
+
+structure_state_machine:
+  primary_generator: MolScribe
+  ai_generator_only_after_program_failure: true
+  universal_reviewer_required_for_all_candidates: true
+  universal_reviewer_may_repair_smiles: true
+  reviewer_delegated_semantic_checks:
+    - formula_hrms
+    - name_scaffold_substitution
+    - protecting_group_lifecycle
+    - stereochemistry
+    - cross_page_identity
+  reviewer_resolved_statuses:
+    - PASS
+    - NOT_APPLICABLE
+  reviewer_blocking_statuses:
+    - FAIL
+    - INSUFFICIENT_EVIDENCE
+  repaired_smiles_requires_complete_revalidation: true
+  reviewer_request_preflight_required: true
+  reviewer_dispatch_manifest_contract: chem_workflow.ai_universal_structure_reviewer_dispatch_manifest/v1
+  reviewer_ascii_safe_evidence_staging: true
+  reviewer_scheduling: sliding_window
+  reviewer_requests_per_context: 1
+  max_local_repairs: 2
+  max_regenerations: 1
